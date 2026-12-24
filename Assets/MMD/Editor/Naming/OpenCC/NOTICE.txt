@@ -1,0 +1,5 @@
+OpenCC dictionary data (Apache-2.0), copyright OpenCC contributors.
+https://github.com/BYVoid/OpenCC
+Unmodified STCharacters.txt, STPhrases.txt and JPVariants.txt from
+opencc-python-reimplemented 0.1.7 bundled in MMD-Blender/blender_mmd_tools
+b0ba6ae12fcf4e827f679f2a858875f0a0a4905a. See LICENSE.txt.
