@@ -8,10 +8,10 @@ using MMD.Editor.Naming;
 namespace MMD.Editor.Importers
 {
     [MovedFrom("MMD.Editor")]
-    [ScriptedImporter(5, "vmd")]
+    [ScriptedImporter(6, "vmd")]
     public sealed class VmdImporter : ScriptedImporter
     {
-        [UnityEngine.Tooltip("Use 20 bytes for IK comparison. Raw IK fields always retain 20 bytes.")]
+        [UnityEngine.Tooltip("Use 20 bytes for IK comparison. Track keys use significant bytes from the full field.")]
         public bool fullIkNames;
         public VmdEncoding encoding=VmdEncoding.CP932;
         public override void OnImportAsset(AssetImportContext ctx)

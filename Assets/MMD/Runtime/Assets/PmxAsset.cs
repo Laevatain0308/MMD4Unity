@@ -8,21 +8,33 @@ namespace MMD.Runtime.Assets
     public sealed class PmxAsset : MmdAsset
     {
         public float version;
-        public byte encoding, extraUVCount, vertexSize, textureSize, materialSize, boneSize, morphSize, rigidSize;
-        public byte[] extraGlobals;
-        public Names title, comment;
-        public Vertex[] vertices;
+        public int vertexCount, indexCount, displayCount, textureCount;
+        public byte[] deform;
+        public Sdef[] sdef;
+        [Serializable] public struct Sdef
+        {
+            public int vertex, a, b;
+            public float weight;
+            public Vector3 c, r0, r1;
+        }
+        [Serializable] public struct Delta { public int index; public Vector3 translation; }
+        public byte extraUVCount;
+        [NonSerialized] public byte encoding, vertexSize, textureSize, materialSize, boneSize, morphSize, rigidSize;
+        [System.NonSerialized] public byte[] extraGlobals;
+        public Names title;
+        [NonSerialized] public Names comment;
+        [System.NonSerialized] public Vertex[] vertices;
         // Vertex-major, with extraUVCount entries per vertex.
-        public Vector4[] extraUV;
-        public int[] indices;
-        public string[] textures;
-        public Texture2D[] resolvedTextures;
+        [System.NonSerialized] public Vector4[] extraUV;
+        [System.NonSerialized] public int[] indices;
+        [System.NonSerialized] public string[] textures;
+        [System.NonSerialized] public Texture2D[] resolvedTextures;
         public Surface[] materials;
         public Bone[] bones;
         // Aligned with PMX indices. IK controllers share their bone's name.
         public string[] boneNames, morphNames, nameDiagnostics;
         public Morph[] morphs;
-        public Display[] displays;
+        [System.NonSerialized] public Display[] displays;
         public Rigid[] rigidBodies;
         public Joint[] joints;
         public bool hasSoftBodySection;
@@ -47,7 +59,7 @@ namespace MMD.Runtime.Assets
             public float power, edgeSize;
             public byte flags, sphereMode, sharedToon;
             public int texture, sphere, toon, indexCount;
-            public string memo;
+            [System.NonSerialized] public string memo;
         }
         [Serializable] public struct Bone
         {
@@ -69,6 +81,7 @@ namespace MMD.Runtime.Assets
             public Names names;
             public byte panel, type;
             public Offset[] offsets;
+            public Delta[] deltas;
         }
         // Discriminated by Morph.type. Index addresses the original PMX table.
         [Serializable] public struct Offset

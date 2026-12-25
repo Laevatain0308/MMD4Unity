@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 using MMD.Runtime.Assets;
@@ -23,15 +24,40 @@ namespace MMD.Editor.Readers
             using var reader = new MmdReader(data);
             var asset = ScriptableObject.CreateInstance<T>();
             asset.source = data;
+            asset.sourceBytes=data.Length;
             try
             {
-                if (asset is PmxAsset p) { reader.Model(p); reader.Validate(p); MmdNames.Model(p); }
+                if (asset is PmxAsset p)
+                {
+                    reader.Model(p);
+                    reader.Validate(p);
+                    MmdNames.Model(p);
+                    p.vertexCount=p.vertices.Length;
+                    p.indexCount=p.indices.Length;
+                    p.displayCount=p.displays.Length;
+                    p.textureCount=p.textures.Length;
+                }
                 else if (asset is VmdAsset v)
                 {
                     var codec=new MmdNameCodec((int)encoding);
                     reader.Motion(v,codec);
                     reader.Validate(v);
                     MmdNames.Motion(v,codec,fullIkNames);
+                    v.cameraCount=v.cameras.Length;
+                    v.lightCount=v.lights.Length;
+                    v.shadowCount=v.shadows.Length;
+                    v.visibilityOrder=Enumerable.Range(0,v.visibility.Length).OrderBy(i=>v.visibility[i].frame).ToArray();
+                    for(int i=0;i<v.bones.Length;i++)
+                    {
+                        ref var k=ref v.bones[i];
+                        k.x=new Curve(k.interpolation,0);
+                        k.y=new Curve(k.interpolation,16);
+                        k.z=new Curve(k.interpolation,32);
+                        k.r=new Curve(k.interpolation,48);
+                        v.lastFrame=Math.Max(v.lastFrame,k.frame);
+                    }
+                    foreach(var k in v.morphs) v.lastFrame=Math.Max(v.lastFrame,k.frame);
+                    foreach(var k in v.visibility) v.lastFrame=Math.Max(v.lastFrame,k.frame);
                 }
                 else throw new ArgumentException(typeof(T).Name);
             }
@@ -42,7 +68,7 @@ namespace MMD.Editor.Readers
             asset.parsedBytes = (int)reader.BaseStream.Position;
             asset.unknownTail = reader.ReadBytes(reader.remaining);
             if (asset.unknownTail.Length > 0)
-                reader.warnings.Add($"Retained {asset.unknownTail.Length} unknown bytes at {asset.parsedBytes}.");
+                reader.warnings.Add($"Skipped {asset.unknownTail.Length} unknown bytes at {asset.parsedBytes}.");
             asset.warnings = reader.warnings.ToArray();
             return asset;
         }
@@ -72,7 +98,7 @@ namespace MMD.Editor.Readers
             try { return codec.GetString(data, 0, length); }
             catch (DecoderFallbackException)
             {
-                warnings.Add($"Invalid {codec.WebName} before {location}, original bytes retained.");
+                warnings.Add($"Invalid {codec.WebName} before {location}, see source file.");
                 return Encoding.GetEncoding(codec.CodePage).GetString(data, 0, length);
             }
         }
@@ -121,7 +147,7 @@ namespace MMD.Editor.Readers
                 ikOffset=(int)BaseStream.Position+4,
                 ik=Rows(21, () => new Switch { bone=Fixed(20), enabled=ReadByte() })
             });
-            if (invalidNames>0) warnings.Add($"{invalidNames} invalid encoded or leading-NUL fields. Original bytes retained.");
+            if (invalidNames>0) warnings.Add($"{invalidNames} invalid encoded or leading-NUL fields. See source file.");
             if (v.sections == 0) warnings.Add("No VMD frame sections.");
         }
     }

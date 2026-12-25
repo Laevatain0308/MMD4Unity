@@ -8,12 +8,15 @@ namespace MMD.Runtime.Assets
     public sealed class VmdAsset : MmdAsset
     {
         public string signature, model;
+        public uint lastFrame;
+        public int[] visibilityOrder;
+        public int cameraCount, lightCount, shadowCount;
         public int version, sections;
         public BoneKey[] bones;
         public MorphKey[] morphs;
-        public CameraKey[] cameras;
-        public LightKey[] lights;
-        public ShadowKey[] shadows;
+        [System.NonSerialized] public CameraKey[] cameras;
+        [System.NonSerialized] public LightKey[] lights;
+        [System.NonSerialized] public ShadowKey[] shadows;
         public VisibilityKey[] visibility;
         public Track[] boneTracks, morphTracks, ikTracks;
         public string[] nameDiagnostics;
@@ -26,7 +29,7 @@ namespace MMD.Runtime.Assets
         }
 
         // The original record order is immutable. Read fields including NUL padding
-        // directly from the retained source, without a second byte[] per key.
+        // during parsing only. Imported tracks retain significant bytes as sourceHex.
         int HeaderSize => version==1 ? 40 : 50;
         public ReadOnlySpan<byte> ModelField => source.AsSpan(30,HeaderSize-30);
         public ReadOnlySpan<byte> BoneField(int index)
@@ -48,13 +51,22 @@ namespace MMD.Runtime.Assets
 
         [Serializable] public struct BoneKey
         {
-            public string bone;
+            [System.NonSerialized] public string bone;
             public uint frame;
             public Vector3 translation;
             public Vector4 rotation;
-            public byte[] interpolation;
+            [NonSerialized] public byte[] interpolation;
+            public Curve x,y,z,r;
         }
-        [Serializable] public struct MorphKey { public string morph; public uint frame; public float weight; }
+        [Serializable] public struct Curve
+        {
+            public byte x1,y1,x2,y2;
+            public Curve(byte[] block,int offset)
+            {
+                x1=block[offset]; y1=block[offset+4]; x2=block[offset+8]; y2=block[offset+12];
+            }
+        }
+        [Serializable] public struct MorphKey { [System.NonSerialized] public string morph; public uint frame; public float weight; }
         [Serializable] public struct CameraKey
         {
             public uint frame;
@@ -66,7 +78,7 @@ namespace MMD.Runtime.Assets
         }
         [Serializable] public struct LightKey { public uint frame; public Vector3 color, direction; }
         [Serializable] public struct ShadowKey { public uint frame; public byte mode; public float distance; }
-        [Serializable] public struct VisibilityKey { public uint frame; public byte visible; public int ikOffset; public Switch[] ik; }
-        [Serializable] public struct Switch { public string bone; public byte enabled; }
+        [Serializable] public struct VisibilityKey { public uint frame; public byte visible; [System.NonSerialized] public int ikOffset; public Switch[] ik; }
+        [Serializable] public struct Switch { [System.NonSerialized] public string bone; public byte enabled; }
     }
 }

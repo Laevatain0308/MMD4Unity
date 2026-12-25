@@ -16,7 +16,7 @@ namespace MMD.Editor.Inspectors
         public void Draw(MmdAsset asset)
         {
             if (!asset) return;
-            EditorGUILayout.LabelField("MMD", $"{asset.parsedBytes:N0} / {asset.source.Length:N0} bytes");
+            EditorGUILayout.LabelField("MMD", $"{asset.parsedBytes:N0} / {asset.sourceBytes:N0} bytes");
             foreach (string message in asset.warnings) EditorGUILayout.HelpBox(message, MessageType.Warning);
             Fields(asset);
         }
@@ -25,11 +25,16 @@ namespace MMD.Editor.Inspectors
         {
             foreach (var field in item.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
             {
-                if (field.Name is "source" or "warnings" or "parsedBytes") continue;
+                if (field.IsNotSerialized || field.Name is "sourceBytes" or "deform" or "visibilityOrder" or "warnings" or "parsedBytes") continue;
                 string label = ObjectNames.NicifyVariableName(field.Name);
                 object value = field.GetValue(item);
                 if (value is Array rows)
                 {
+                    if(field.Name is "bones" or "morphs" or "materials" or "rigidBodies" or "joints" or "softBodies" or "visibility" or "sdef")
+                    {
+                        EditorGUILayout.LabelField(label,rows.Length.ToString("N0"));
+                        continue;
+                    }
                     if (!indices.TryGetValue(label,out int index)) index=-1;
                     if (rows.Length==0) { EditorGUILayout.LabelField(label, "0"); continue; }
                     if (!EditorGUILayout.Foldout(index>=0,$"{label}  [{rows.Length:N0}]",true))

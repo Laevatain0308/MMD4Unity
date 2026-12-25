@@ -126,7 +126,8 @@ namespace MMD.Tests
                 try
                 {
                     Check(v.sections==(old?2:6) && v.model=="骨" && v.bones[0].bone=="全ての親" &&
-                        v.bones[0].interpolation[63]==63 && v.morphs[0].weight==0.5f,string.Join("/",v.warnings));
+                        v.bones[0].interpolation[63]==63 && v.bones[0].x.x1==0 && v.bones[0].y.y1==20 &&
+                        v.bones[0].z.x2==40 && v.bones[0].r.y2==60 && v.morphs[0].weight==0.5f,string.Join("/",v.warnings));
                     if(old) { Check(v.warnings.Length==0,"legacy"); continue; }
                     Check(v.cameras[0].frame==uint.MaxValue && v.cameras[0].interpolation[23]==23 &&
                         v.cameras[0].viewAngle==45 && v.lights[0].direction.z==5.5f &&
