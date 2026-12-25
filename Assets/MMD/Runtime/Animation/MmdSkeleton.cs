@@ -22,6 +22,9 @@ namespace MMD.Runtime.Animation
         readonly Joint[] joints;
         readonly int split;
         int version;
+        Pose[] animated, solved;
+        byte[] modes;
+        int[] hierarchy;
         public bool Current(PmxAsset p) => p && p.bones == bones;
 
         public MmdSkeleton(PmxAsset p)
@@ -52,7 +55,7 @@ namespace MMD.Runtime.Animation
         }
 
         // Rebuild only the missing part of the parent path. No recursion or scene reads.
-        Pose World(int i)
+        internal Pose World(int i)
         {
             int count = 0, j = i;
             while (j >= 0 && joints[j].stamp != version)
@@ -97,7 +100,20 @@ namespace MMD.Runtime.Animation
             return new Quaternion(v.x, v.y, v.z, q.w).normalized;
         }
 
-        public void Solve(MmdPose pose, Transform[] transforms, bool ik, bool grants, Dictionary<int, Pose> external)
+        public void Solve(MmdPose pose, Transform[] transforms, bool ik, bool grants, Dictionary<int, Pose> external,
+            IMmdPhysicsStage stage, double time)
+        {
+            Prepare(pose, ik, grants, external);
+            if (stage != null) Simulate(stage, time);
+            Pass(split, order.Length, pose, ik, grants, external);
+            for (int i = 0; i < bones.Length; i++)
+            {
+                var local = joints[i].local;
+                transforms[i].SetLocalPositionAndRotation(rest[i] + local.position, local.rotation);
+            }
+        }
+
+        internal void Prepare(MmdPose pose, bool ik, bool grants, Dictionary<int, Pose> external)
         {
             version = 1;
             for (int i = 0; i < bones.Length; i++)
@@ -110,12 +126,42 @@ namespace MMD.Runtime.Animation
                     pose.morphRotation[i] * Project(i, pose.rotation[i]));
             }
             Pass(0, split, pose, ik, grants, external);
-            // Boundary for post-simulation transforms. No physics tick during seeking.
-            Pass(split, order.Length, pose, ik, grants, external);
-            for (int i = 0; i < bones.Length; i++)
+        }
+
+        void Simulate(IMmdPhysicsStage stage, double time)
+        {
+            if (animated == null)
             {
-                var local = joints[i].local;
-                transforms[i].SetLocalPositionAndRotation(rest[i] + local.position, local.rotation);
+                animated = new Pose[bones.Length];
+                solved = new Pose[bones.Length];
+                modes = new byte[bones.Length];
+                int Depth(int i)
+                {
+                    int depth = 0;
+                    while ((i = parents[i]) >= 0) depth++;
+                    return depth;
+                }
+                hierarchy = Enumerable.Range(0, bones.Length).OrderBy(Depth).ToArray();
+            }
+            for (int i = 0; i < bones.Length; i++) animated[i] = World(i);
+            Array.Clear(modes, 0, modes.Length);
+            stage.Evaluate(time, animated, solved, modes);
+            // Compute locals against already updated parents. Mode 2 keeps
+            // animated local translation while taking the simulated rotation.
+            version++;
+            foreach (int i in hierarchy)
+            {
+                if (modes[i] == 0) continue;
+                var parent = parents[i] < 0 ? Pose.identity : World(parents[i]);
+                var inv = Quaternion.Inverse(parent.rotation);
+                ref var joint = ref joints[i];
+                if (modes[i] == 1)
+                    joint.local.position = inv * (solved[i].position - parent.position) - rest[i];
+                // Inverse assumes a unit quaternion. Without normalization the
+                // parent's norm error doubles at each link of long hair chains.
+                joint.local.rotation = (inv * solved[i].rotation).normalized;
+                joint.input = joint.local;
+                joint.correction = Quaternion.identity;
             }
         }
 

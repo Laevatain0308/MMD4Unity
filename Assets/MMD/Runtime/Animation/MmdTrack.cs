@@ -1,3 +1,4 @@
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Playables;
 using UnityEngine.Timeline;
@@ -8,7 +9,11 @@ namespace MMD.Runtime.Animation
     public sealed class MmdTrack : TrackAsset
     {
         public override Playable CreateTrackMixer(PlayableGraph graph, GameObject go, int inputCount)
-            => ScriptPlayable<MmdMixer>.Create(graph, inputCount);
+        {
+            var playable = ScriptPlayable<MmdMixer>.Create(graph, inputCount);
+            playable.GetBehaviour().Clips = GetClips().ToArray();
+            return playable;
+        }
 
 #if UNITY_EDITOR
         public override void GatherProperties(PlayableDirector director,IPropertyCollector driver)
@@ -25,6 +30,7 @@ namespace MMD.Runtime.Animation
 
     sealed class MmdMixer : PlayableBehaviour
     {
+        internal TimelineClip[] Clips;
         MmdAnimator target;
         PlayableDirector director;
         public override void OnPlayableCreate(Playable playable)
@@ -33,6 +39,7 @@ namespace MMD.Runtime.Animation
             if (director)
                 director.stopped += Stopped;
         }
+        internal double Time(Playable p) => director ? director.time : p.GetTime();
         void Stopped(PlayableDirector sender) => Release();
         public override void ProcessFrame(Playable playable, FrameData info, object playerData)
         {

@@ -9,14 +9,19 @@ namespace MMD.Runtime.Animation
     {
         delegate int Find(string name, out IReadOnlyList<int> ambiguous);
         readonly int[] bones, morphs, ik;
-        readonly VmdAsset.Track[] tracks;
+        readonly VmdAsset.Track[] tracks, morphTracks, ikTracks;
+        readonly MmdSampler.Keys keys;
         public readonly VmdAsset motion;
         public readonly List<string> issues = new();
-        public bool Current => motion && tracks == motion.boneTracks;
+        public bool Current => motion && tracks == motion.boneTracks &&
+            morphTracks == motion.morphTracks && ikTracks == motion.ikTracks && keys.Current(motion);
         public MmdBinding(VmdAsset v, MmdTrackLookup lookup)
         {
             motion = v;
             tracks = v.boneTracks;
+            morphTracks = v.morphTracks;
+            ikTracks = v.ikTracks;
+            keys = new MmdSampler.Keys(v);
             bones = Map(tracks, lookup.Bone, "Bone");
             morphs = Map(v.morphTracks, lookup.Morph, "Morph");
             ik = Map(v.ikTracks, lookup.IK, "IK");
@@ -52,18 +57,18 @@ namespace MMD.Runtime.Animation
                 int id = bones[i];
                 if (id < 0)
                     continue;
-                MmdSampler.Bone(motion, tracks[i], frame, out var p, out var q);
+                MmdSampler.Bone(keys, tracks[i], frame, out var p, out var q);
                 pose.offset[id] += p * weight;
                 float total = pose.mass[id] += weight;
                 pose.rotation[id] = Quaternion.Slerp(pose.rotation[id], q, weight / total);
             }
             for (int i = 0; i < morphs.Length; i++)
                 if (morphs[i] >= 0)
-                    pose.morph[morphs[i]] += weight * MmdSampler.Morph(motion, motion.morphTracks[i], frame);
+                    pose.morph[morphs[i]] += weight * MmdSampler.Morph(keys, morphTracks[i], frame);
             for (int i = 0; i < ik.Length; i++)
-                if (ik[i] >= 0 && !MmdSampler.IK(motion, motion.ikTracks[i], frame))
+                if (ik[i] >= 0 && !MmdSampler.IK(keys, ikTracks[i], frame))
                     pose.disabled[ik[i]] += weight;
-            if (!MmdSampler.Visible(motion, frame))
+            if (!MmdSampler.Visible(keys, frame))
                 pose.hidden += weight;
         }
     }
@@ -75,11 +80,11 @@ namespace MMD.Runtime.Animation
         public readonly float[] mass, morph, disabled;
         public float hidden;
         readonly bool[] visiting;
-        readonly PmxAsset model;
+        readonly PmxAsset.Morph[] definitions;
 
         public MmdPose(PmxAsset p)
         {
-            model = p;
+            definitions = p.morphs;
             int n = p.bones.Length;
             offset = new Vector3[n];
             morphOffset = new Vector3[n];
@@ -114,13 +119,13 @@ namespace MMD.Runtime.Animation
                 return;
             }
             for (int i = 0; i < morph.Length; i++)
-                if (morph[i] != 0 && model.morphs[i].type is 0 or 9)
+                if (morph[i] != 0 && definitions[i].type is 0 or 9)
                     Expand(i, morph[i]);
             for (int i = 0; i < morph.Length; i++)
             {
-                if (morph[i] == 0 || model.morphs[i].type != 2)
+                if (morph[i] == 0 || definitions[i].type != 2)
                     continue;
-                foreach (var o in model.morphs[i].offsets)
+                foreach (var o in definitions[i].offsets)
                 {
                     if ((uint)o.index >= mass.Length)
                         continue;
@@ -134,13 +139,13 @@ namespace MMD.Runtime.Animation
         {
             if ((uint)i >= morph.Length || visiting[i])
                 return;
-            if (model.morphs[i].type is not (0 or 9))
+            if (definitions[i].type is not (0 or 9))
             {
                 morph[i] += weight;
                 return;
             }
             visiting[i] = true;
-            foreach (var o in model.morphs[i].offsets)
+            foreach (var o in definitions[i].offsets)
                 Expand(o.index, weight * o.weight);
             visiting[i] = false;
         }

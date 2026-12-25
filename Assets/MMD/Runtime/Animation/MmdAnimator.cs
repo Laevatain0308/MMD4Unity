@@ -5,6 +5,14 @@ using MMD.Runtime.Assets;
 
 namespace MMD.Runtime.Animation
 {
+    // Poses are in PMX model space. Input is read-only for the duration of
+    // Evaluate. Write results by PMX bone index. The caller owns the backend.
+    public interface IMmdPhysicsStage
+    {
+        void Evaluate(double timelineSeconds, Pose[] animated, Pose[] solved, byte[] modes);
+        void Reset();
+    }
+
     [ExecuteAlways, DisallowMultipleComponent]
     public sealed class MmdAnimator : MonoBehaviour
     {
@@ -13,6 +21,18 @@ namespace MMD.Runtime.Animation
         public PmxAsset Model => model;
         public IReadOnlyList<Transform> Bones => bones;
         public bool applyIK = true, applyGrants = true, applyMorphs = true;
+        public bool applyPhysics = true;
+        [Range(1, 256)] public int physicsCacheMiB = 16;
+        [Range(0, 10)] public int physicsLookAhead = 2;
+        MmdPhysicsSession session;
+        double sampleTime;
+        float sampleWeight;
+        public bool PhysicsPending => session?.Pending == true;
+        public long PhysicsCacheBytes => session?.Bytes ?? 0;
+        public double PhysicsThrough => session?.Through ?? 0;
+        public string PhysicsError { get; private set; }
+        public int PhysicsGeneration { get; private set; }
+
         readonly Dictionary<VmdAsset, MmdBinding> bindings = new();
         readonly List<string> diagnostics = new();
         readonly List<VmdAsset> expired = new();
@@ -24,9 +44,27 @@ namespace MMD.Runtime.Animation
         public void SetExternalParentDelta(int key, Pose delta)
         {
             delta.rotation = delta.rotation.normalized;
+            if (externalParents.TryGetValue(key, out var old) && old.position.Equals(delta.position) &&
+                old.rotation.Equals(delta.rotation)) return;
             externalParents[key] = delta;
+            InvalidatePhysics();
         }
-        public void ClearExternalParentDelta(int key) => externalParents.Remove(key);
+        public void ClearExternalParentDelta(int key)
+        {
+            if (externalParents.Remove(key)) InvalidatePhysics();
+        }
+        IMmdPhysicsStage physicsStage;
+        public IMmdPhysicsStage PhysicsStage
+        {
+            get => physicsStage;
+            set
+            {
+                if (physicsStage == value) return;
+                physicsStage?.Reset();
+                physicsStage = value;
+                InvalidatePhysics();
+            }
+        }
         MmdMixer owner;
         MmdTrackLookup lookup;
         MmdPose pose;
@@ -44,12 +82,89 @@ namespace MMD.Runtime.Animation
         public void Initialize(PmxAsset definition, Transform[] instances)
         {
             Restore();
+            PhysicsStage = null;
             externalParents.Clear();
             model = definition;
             bones = instances;
         }
 
         void OnDisable() => Restore();
+
+        public void InvalidatePhysics()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.update -= EditorPhysics;
+            watched = null;
+#endif
+            session?.Reset();
+            session = null;
+            PhysicsError = null;
+        }
+
+        void FailPhysics(string reason)
+        {
+            InvalidatePhysics();
+            PhysicsError = reason;
+            Debug.LogError("MMD physics disabled for this session. " + reason, this);
+        }
+
+        IMmdPhysicsStage Stage(MmdMixer mixer, double time, float weight)
+        {
+            if (physicsStage != null) return physicsStage;
+            if (!applyPhysics || model.rigidBodies == null || model.rigidBodies.Length == 0)
+            {
+                if (session != null || PhysicsError != null) InvalidatePhysics();
+                return null;
+            }
+            if (session != null && !session.Current(this, mixer.Clips, time, weight)) InvalidatePhysics();
+            if (session == null && PhysicsError == null)
+            {
+                try
+                {
+                    session = new MmdPhysicsSession(this, mixer.Clips, time, weight, lookup, externalParents);
+                    PhysicsGeneration++;
+                }
+                catch (System.Exception e) { FailPhysics(e.Message); }
+            }
+            return session;
+        }
+
+        // Interactive preview never blocks on a cold seek. Explicit offline
+        // consumers can wait for the current sample without advancing the graph.
+        public bool CompletePhysics() => PublishPhysics(true);
+
+        bool PublishPhysics(bool wait)
+        {
+            if (session == null) return PhysicsError == null;
+            if (!session.Pending && session.Failure == null) return true;
+            if (!applyPhysics || owner == null || !session.Current(this, owner.Clips, sampleTime, sampleWeight))
+            {
+                InvalidatePhysics();
+                return false;
+            }
+            if (!session.Ready(wait)) return false;
+            if (session.Failure != null) { FailPhysics(session.Failure); return false; }
+            skeleton.Solve(pose, bones, applyIK, applyGrants, externalParents, session, sampleTime);
+            PoseApplied?.Invoke(pose);
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.update -= EditorPhysics;
+#endif
+            return !session.Pending;
+        }
+
+        void LateUpdate()
+        {
+            if (Application.isPlaying && session != null && (session.Pending || session.Failure != null))
+                PublishPhysics(false);
+        }
+
+#if UNITY_EDITOR
+        MmdPhysicsSession watched;
+        void EditorPhysics()
+        {
+            if (PublishPhysics(false)) UnityEditor.SceneView.RepaintAll();
+        }
+#endif
 
         internal void Release(MmdMixer mixer)
         {
@@ -62,6 +177,8 @@ namespace MMD.Runtime.Animation
             if (owner == null)
                 return;
             owner = null;
+            InvalidatePhysics();
+            physicsStage?.Reset();
             for (int i = 0; i < savedPositions.Length && i < bones.Length; i++)
                 if (bones[i])
                     bones[i].SetLocalPositionAndRotation(savedPositions[i], savedRotations[i]);
@@ -155,7 +272,24 @@ namespace MMD.Runtime.Animation
                 binding.Sample(pose, input.GetTime() * 30.0, w);
             }
             pose.Finish(applyMorphs);
-            skeleton.Solve(pose, bones, applyIK, applyGrants, externalParents);
+            sampleTime = mixer.Time(playable);
+            sampleWeight = weight;
+            bool wasPending = PhysicsPending;
+            var stage = Stage(mixer, sampleTime, weight);
+            skeleton.Solve(pose, bones, applyIK, applyGrants, externalParents, stage, sampleTime);
+            if (session?.Failure != null) FailPhysics(session.Failure);
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+            {
+                if (PhysicsPending && (!wasPending || watched != session))
+                {
+                    UnityEditor.EditorApplication.update -= EditorPhysics;
+                    UnityEditor.EditorApplication.update += EditorPhysics;
+                    watched = session;
+                }
+                else if (wasPending && !PhysicsPending) UnityEditor.EditorApplication.update -= EditorPhysics;
+            }
+#endif
             PoseApplied?.Invoke(pose);
         }
     }

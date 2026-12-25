@@ -11,6 +11,7 @@ namespace MMD.Editor.Inspectors
     sealed class MmdAnimatorInspector : UnityEditor.Editor
     {
         bool show;
+        public override bool RequiresConstantRepaint() => target is MmdAnimator a && a.PhysicsPending;
         public override void OnInspectorGUI()
         {
             var animator = (MmdAnimator)target;
@@ -26,7 +27,26 @@ namespace MMD.Editor.Inspectors
             EditorGUILayout.PropertyField(serializedObject.FindProperty("applyIK"), new GUIContent("Solve IK"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("applyGrants"), new GUIContent("Inherit Rotation / Position"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("applyMorphs"));
-            serializedObject.ApplyModifiedProperties();
+            var enabled = serializedObject.FindProperty("applyPhysics");
+            EditorGUILayout.PropertyField(enabled, new GUIContent("Simulate Physics", "Bullet 2.75 at 60 Hz"));
+            if (enabled.boolValue && animator.Model.rigidBodies?.Length > 0)
+            {
+                using (new EditorGUI.IndentLevelScope())
+                {
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("physicsCacheMiB"), new GUIContent("Pose Cache (MiB)"));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("physicsLookAhead"), new GUIContent("Precompute (s)"));
+                    EditorGUILayout.LabelField("Bullet 2.75", $"{animator.Model.rigidBodies.Length} bodies, {animator.Model.joints.Length} joints");
+                    if (animator.PhysicsError != null) EditorGUILayout.HelpBox(animator.PhysicsError, MessageType.Error);
+                    else if (animator.BindingCount > 0)
+                        EditorGUILayout.LabelField(animator.PhysicsPending ? "Simulating" : "Cached through",
+                            $"{animator.PhysicsThrough:F2} s   {animator.PhysicsCacheBytes / 1048576f:F2} MiB");
+                }
+            }
+            if (serializedObject.ApplyModifiedProperties())
+            {
+                foreach (var item in targets) ((MmdAnimator)item).InvalidatePhysics();
+                TimelineEditor.Refresh(RefreshReason.ContentsModified);
+            }
             EditorGUILayout.LabelField("Timeline", $"{animator.BindingCount} bound motions");
             show = EditorGUILayout.Foldout(show, $"Binding diagnostics ({animator.Diagnostics.Count})");
             if (show)
