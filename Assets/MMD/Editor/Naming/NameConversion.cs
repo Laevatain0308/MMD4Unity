@@ -8,8 +8,20 @@ namespace MMD.Editor.Naming
     // Editor only. OpenCC s2t (phrases before single characters), then t2jp.
     internal sealed class NameConversion
     {
-        const string Dir = "Assets/MMD/Editor/Naming/OpenCC/";
-        internal static readonly string[] Files = { Dir + "STPhrases.txt", Dir + "STCharacters.txt", Dir + "JPVariants.txt" };
+        const string Dir = "OpenCC/";
+        static readonly string[] RelativeFiles = { Dir + "STPhrases.txt", Dir + "STCharacters.txt", Dir + "JPVariants.txt" };
+        internal static IEnumerable<string> Files
+        {
+            get
+            {
+                foreach (string relative in RelativeFiles)
+                {
+                    string assetPath = MmdPluginPaths.AssetPath(relative);
+                    if (!string.IsNullOrEmpty(assetPath))
+                        yield return assetPath;
+                }
+            }
+        }
         readonly Dictionary<string, string> phrases = new Dictionary<string, string>();
         readonly Dictionary<string, string> simplified = new Dictionary<string, string>();
         readonly Dictionary<string, string> japanese = new Dictionary<string, string>();
@@ -19,7 +31,7 @@ namespace MMD.Editor.Naming
         {
             var maps = new[] { phrases, simplified, japanese };
             for (int i = 0; i < maps.Length; i++)
-                foreach (string line in File.ReadLines(Files[i]))
+                foreach (string line in File.ReadLines(MmdPluginPaths.FullPath(RelativeFiles[i])))
                 {
                     var pair = line.Split('\t');
                     if (pair.Length != 2)

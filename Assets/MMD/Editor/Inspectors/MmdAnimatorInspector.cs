@@ -36,7 +36,7 @@ namespace MMD.Editor.Inspectors
                     EditorGUILayout.PropertyField(serializedObject.FindProperty("physicsCacheMiB"), new GUIContent("Pose Cache (MiB)"));
                     EditorGUILayout.PropertyField(serializedObject.FindProperty("physicsLookAhead"), new GUIContent("Precompute (s)"));
                     EditorGUILayout.LabelField("Bullet 2.75", $"{animator.Model.rigidBodies.Length} bodies, {animator.Model.joints.Length} joints");
-                    if (animator.PhysicsError != null) EditorGUILayout.HelpBox(animator.PhysicsError, MessageType.Error);
+                    if (!string.IsNullOrEmpty(animator.PhysicsError)) EditorGUILayout.HelpBox(animator.PhysicsError, MessageType.Error);
                     else if (animator.BindingCount > 0)
                         EditorGUILayout.LabelField(animator.PhysicsPending ? "Simulating" : "Cached through",
                             $"{animator.PhysicsThrough:F2} s   {animator.PhysicsCacheBytes / 1048576f:F2} MiB");
