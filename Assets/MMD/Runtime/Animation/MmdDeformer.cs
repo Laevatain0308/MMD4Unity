@@ -10,11 +10,13 @@ namespace MMD.Runtime.Animation
         readonly MmdSkinData data;
         readonly MmdSkin skin;
         readonly Vector3[] points;
-        readonly Vector2[] uv;
-        readonly Vector4[][] extra;
+        readonly float[] channels;
+        readonly int channelStride, uvStream;
         Mesh result, lastDestination;
         int version = -1;
-        bool uvChanged, rebuildUV;
+        readonly int[] activeUvMorphs;
+        int activeUvCount;
+        bool wasRest;
         Bounds cachedBounds;
         readonly VertexAttributeDescriptor[] layout;
         const MeshUpdateFlags WriteFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
@@ -24,49 +26,85 @@ namespace MMD.Runtime.Animation
             this.data = data;
             skin = new MmdSkin(data.model, data.weights, data.bind.Length);
             points = new Vector3[data.positions.Length];
-            uv = new Vector2[points.Length];
-            extra = new Vector4[data.extra.Length][];
-            layout = new VertexAttributeDescriptor[3 + extra.Length];
+            // Give each changing attribute its own contiguous stream. Pack edge scale with
+            // the rarely changed UVs so both layouts fit Unity's four-stream limit.
+            uvStream = data.HasTangents ? 3 : 2;
+            channelStride = 3 + 4 * data.extra.Length;
+            channels = new float[points.Length * channelStride];
+            layout = new VertexAttributeDescriptor[uvStream + 2 + data.extra.Length];
             layout[0] = new VertexAttributeDescriptor(VertexAttribute.Position);
             layout[1] = new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3, 1);
-            layout[2] = new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2, 2);
-            for (int i = 0; i < extra.Length; i++)
+            if (data.HasTangents)
+                layout[2] = new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4, 2);
+            layout[uvStream] = new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2, uvStream);
+            for (int i = 0; i < data.extra.Length; i++)
+                layout[uvStream + 1 + i] = new VertexAttributeDescriptor(VertexAttribute.TexCoord1 + i, VertexAttributeFormat.Float32, 4, uvStream);
+            layout[^1] = new VertexAttributeDescriptor(VertexAttribute.TexCoord6, VertexAttributeFormat.Float32, 1, uvStream);
+            activeUvMorphs = new int[data.model.morphs.Length];
+            for (int i = 0; i < points.Length; i++)
+                ResetChannels(i);
+        }
+
+        void ResetChannels(int i)
+        {
+            int offset = i * channelStride;
+            channels[offset++] = data.uv[i].x;
+            channels[offset++] = data.uv[i].y;
+            foreach (var extra in data.extra)
             {
-                extra[i] = new Vector4[points.Length];
-                layout[3 + i] = new VertexAttributeDescriptor(VertexAttribute.TexCoord1 + i, VertexAttributeFormat.Float32, 4, 2);
+                var v = extra[i];
+                channels[offset++] = v.x;
+                channels[offset++] = v.y;
+                channels[offset++] = v.z;
+                channels[offset++] = v.w;
             }
+            channels[offset] = data.edgeScaleOffset[i];
         }
 
         public Mesh Snapshot => result;
         public Mesh Evaluate(Mesh destination, MmdSkin.Rigid[] palette, float[] morphs, int quality, int revision, bool rest = false)
         {
-            if (!destination)
+            bool internalSnapshot = !destination;
+            if (internalSnapshot)
             {
                 if (!result)
                     result = new Mesh { name = "MMD CPU skin", hideFlags = HideFlags.HideAndDontSave };
                 destination = result;
             }
-            // A native BakeMesh can repack a reused destination between calls.
+            bool changedPose = revision != version || rest != wasRest;
+            // External BakeMesh targets can be overwritten or repacked between calls.
             bool rebuild = lastDestination != destination || destination.vertexCount != points.Length ||
-                destination.subMeshCount != data.triangles.Length || destination.vertexBufferCount != 3 ||
+                destination.subMeshCount != data.triangles.Length || destination.vertexBufferCount != uvStream + 1 ||
                 destination.GetVertexBufferStride(0) != 12 || destination.GetVertexBufferStride(1) != 12 ||
-                destination.GetVertexBufferStride(2) != 8 + 16 * extra.Length ||
+                destination.GetVertexBufferStride(uvStream) != channelStride * sizeof(float) ||
                 destination.GetVertexAttributeStream(VertexAttribute.Position) != 0 ||
-                destination.GetVertexAttributeStream(VertexAttribute.Normal) != 1;
+                destination.GetVertexAttributeStream(VertexAttribute.Normal) != 1 ||
+                destination.HasVertexAttribute(VertexAttribute.Tangent) != data.HasTangents ||
+                (data.HasTangents && (destination.GetVertexAttributeStream(VertexAttribute.Tangent) != 2 ||
+                    destination.GetVertexBufferStride(2) != 16));
+            if (internalSnapshot && !changedPose && !rebuild)
+                return result;
             if (rebuild)
             {
                 destination.Clear(false);
                 destination.indexFormat = data.mesh.indexFormat;
                 destination.SetVertexBufferParams(points.Length, layout);
             }
-            bool changedPose = revision != version;
+            bool writeUV = rebuild || !internalSnapshot;
             if (changedPose)
             {
-                data.positions.CopyTo(points, 0);
-                data.uv.CopyTo(uv, 0);
-                for (int i = 0; i < extra.Length; i++)
-                    data.extra[i].CopyTo(extra[i], 0);
-                bool changed = false;
+                // Restore only the UVs touched by the previous pose before applying
+                // this pose. Overlapping morphs must all reset before any accumulation.
+                writeUV |= activeUvCount != 0;
+                for (int i = 0; i < activeUvCount; i++)
+                {
+                    ref var m = ref data.model.morphs[activeUvMorphs[i]];
+                    foreach (var o in m.offsets)
+                        if ((uint)o.index < points.Length)
+                            ResetChannels(o.index);
+                }
+                activeUvCount = 0;
+                bool moved = false;
                 for (int i = 0; i < morphs.Length; i++)
                 {
                     float w = morphs[i];
@@ -75,50 +113,57 @@ namespace MMD.Runtime.Animation
                     ref var m = ref data.model.morphs[i];
                     if (m.type == 1)
                     {
+                        if (!moved)
+                            data.positions.CopyTo(points, 0);
+                        moved = true;
                         foreach (var d in m.deltas)
                             if ((uint)d.index < points.Length)
                                 points[d.index] += w * d.translation;
                     }
-                    else if (m.type == 3)
+                    else if (m.type >= 3 && m.type <= 7 && m.type - 3 <= data.extra.Length)
                     {
-                        changed = true;
+                        activeUvMorphs[activeUvCount++] = i;
                         foreach (var o in m.offsets)
-                            if ((uint)o.index < uv.Length)
-                                uv[o.index] += w * new Vector2(o.uv.x, -o.uv.y);
-                    }
-                    else if (m.type >= 4 && m.type <= 7 && m.type - 4 < extra.Length)
-                    {
-                        changed = true;
-                        var channel = extra[m.type - 4];
-                        foreach (var o in m.offsets)
-                            if ((uint)o.index < channel.Length)
-                                channel[o.index] += w * o.uv;
+                        {
+                            if ((uint)o.index >= points.Length)
+                                continue;
+                            int offset = o.index * channelStride;
+                            if (m.type == 3)
+                            {
+                                channels[offset] += w * o.uv.x;
+                                channels[offset + 1] -= w * o.uv.y;
+                            }
+                            else
+                            {
+                                offset += 2 + (m.type - 4) * 4;
+                                for (int k = 0; k < 4; k++)
+                                    channels[offset + k] += w * o.uv[k];
+                            }
+                        }
                     }
                 }
                 if (!rest)
-                    skin.Apply(palette, points, data.normals, quality);
+                    skin.Apply(palette, moved ? points : data.positions, data.normals, data.tangents, quality);
                 version = revision;
-                if (changed || uvChanged)
-                    rebuildUV = true;
-                uvChanged = changed;
+                wasRest = rest;
+                writeUV |= activeUvCount != 0;
             }
             if (rest)
             {
                 destination.SetVertexBufferData(data.positions, 0, 0, points.Length, 0, WriteFlags);
                 destination.SetVertexBufferData(data.normals, 0, 0, points.Length, 1, WriteFlags);
+                if (data.HasTangents)
+                    destination.SetVertexBufferData(data.tangents, 0, 0, points.Length, 2, WriteFlags);
             }
             else
             {
                 destination.SetVertexBufferData(skin.Points, 0, 0, points.Length, 0, WriteFlags);
                 destination.SetVertexBufferData(skin.Normals, 0, 0, points.Length, 1, WriteFlags);
+                if (data.HasTangents)
+                    destination.SetVertexBufferData(skin.Tangents, 0, 0, points.Length, 2, WriteFlags);
             }
-            if (rebuild || rebuildUV)
-            {
-                destination.uv = uv;
-                for (int i = 0; i < extra.Length; i++)
-                    destination.SetUVs(i + 1, extra[i]);
-                rebuildUV = false;
-            }
+            if (writeUV)
+                destination.SetVertexBufferData(channels, 0, 0, channels.Length, uvStream, WriteFlags);
             if (rebuild)
                 data.SetTopology(destination);
             if (changedPose)

@@ -1,4 +1,5 @@
 #pragma kernel Skin
+#pragma kernel SkinNoTangents
 #pragma kernel MorphUV
 
 // Only float4/uint4 fields in structured inputs: identical layout on Metal and DX.
@@ -22,6 +23,7 @@ struct Delta
     uint4 info;
 };
 StructuredBuffer<Vertex> Rest;
+StructuredBuffer<float4> RestTangents;
 StructuredBuffer<Bone> Bones;
 StructuredBuffer<Special> Specials;
 StructuredBuffer<Delta> Deltas;
@@ -67,8 +69,7 @@ float3 stretch(Bone b, float3 p)
     return direction(b, p) - rotateQ(b.q, p);
 }
 
-[numthreads(128, 1, 1)]
-void Skin(uint id : SV_DispatchThreadID)
+void SkinVertex(uint id, bool hasTangents)
 {
     if (id >= Count)
         return;
@@ -85,7 +86,9 @@ void Skin(uint id : SV_DispatchThreadID)
     }
     uint mode = v.ids.x >> 28;
     v.ids.x &= 0x0fffffff;
-    float3 pos = 0, normal = 0;
+    float3 pos = 0, normal = 0, tangent = 0;
+    float4 source = hasTangents ? RestTangents[id] : 0;
+    float3 tanInput = source.xyz;
     if (mode == 3)
     {
         Special s = Specials[v.ids.z];
@@ -98,6 +101,7 @@ void Skin(uint id : SV_DispatchThreadID)
               w * transformPoint(a, s.center.xyz + .5 * (s.r0.xyz - mean)) +
               (1 - w) * transformPoint(b, s.center.xyz + .5 * (s.r1.xyz - mean));
         normal = rotateQ(q, n) + lerp(stretch(b, n), stretch(a, n), w);
+        tangent = rotateQ(q, tanInput) + lerp(stretch(b, tanInput), stretch(a, tanInput), w);
     }
     else if (mode == 4)
     {
@@ -109,6 +113,7 @@ void Skin(uint id : SV_DispatchThreadID)
             float w = v.weights[k];
             pos += stretch(b, p) * w;
             normal += stretch(b, n) * w;
+            tangent += stretch(b, tanInput) * w;
             if (dot(first, b.q) < 0)
                 w = -w;
             real += b.q * w;
@@ -118,6 +123,7 @@ void Skin(uint id : SV_DispatchThreadID)
         real *= inv;
         pos += rotateQ(real, p) + 2 * mulQ(dual * inv, float4(-real.xyz, real.w)).xyz;
         normal += rotateQ(real, n);
+        tangent += rotateQ(real, tanInput);
     }
     else
     {
@@ -129,17 +135,38 @@ void Skin(uint id : SV_DispatchThreadID)
             Bone b = Bones[v.ids[k]];
             pos += transformPoint(b, p) * w;
             normal += direction(b, n) * w;
+            tangent += direction(b, tanInput) * w;
             total += w;
         }
         pos /= max(total, 1e-8);
     }
-    uint address = id * 24;
+    // Match MmdSkin: remove shear along the final normal, retain the UV handedness.
+    normal *= rsqrt(max(dot(normal, normal), 1e-16));
+    tangent -= normal * dot(normal, tangent);
+    float len2 = dot(tangent, tangent);
+    tangent = len2 > 1e-10 ? tangent * rsqrt(max(len2, 1e-10)) : 0;
+    uint address = id * (hasTangents ? 40 : 24);
     float3 velocity = 0;
     if (History != 0)
         velocity = pos - asfloat(Positions.Load3(address));
     Velocity.Store3(id * 12, asuint(velocity));
     Positions.Store3(address, asuint(pos));
-    Positions.Store3(address + 12, asuint(normal * rsqrt(max(dot(normal, normal), 1e-16))));
+    Positions.Store3(address + 12, asuint(normal));
+    if (hasTangents)
+        Positions.Store4(address + 24, asuint(float4(tangent, source.w)));
+}
+
+// Constant arguments let the compiler strip tangent loads and math from the 24-byte path.
+[numthreads(128, 1, 1)]
+void Skin(uint id : SV_DispatchThreadID)
+{
+    SkinVertex(id, true);
+}
+
+[numthreads(128, 1, 1)]
+void SkinNoTangents(uint id : SV_DispatchThreadID)
+{
+    SkinVertex(id, false);
 }
 
 [numthreads(128, 1, 1)]

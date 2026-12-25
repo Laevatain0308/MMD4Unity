@@ -3,10 +3,11 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using MMD.Runtime.Assets;
+using MMD.Runtime.Rendering;
 
 namespace MMD.Runtime.Animation
 {
-    [ExecuteAlways, DisallowMultipleComponent, RequireComponent(typeof(MmdAnimator))]
+    [ExecuteAlways, DisallowMultipleComponent, RequireComponent(typeof(MmdAnimator)), Icon("UnityEngine/SkinnedMeshRenderer Icon")]
     public sealed class MmdSkinnedMeshRenderer : MonoBehaviour
     {
         [SerializeField] Mesh mesh;
@@ -35,18 +36,48 @@ namespace MMD.Runtime.Animation
         MmdDeformer cpu;
         MmdAnimator source;
         MmdPose pose;
+        struct MaterialMorphState
+        {
+            public Vector4 mulDiffuse, addDiffuse;
+            public Vector3 mulSpecular, addSpecular;
+            public float mulPower, addPower;
+            public Vector3 mulAmbient, addAmbient;
+            public Vector4 mulEdge, addEdge;
+            public float mulEdgeSize, addEdgeSize;
+            public Vector4 mulTex, addTex;
+            public Vector4 mulSphere, addSphere;
+            public Vector4 mulToon, addToon;
+            public bool touched;
+
+            public void Reset()
+            {
+                mulDiffuse = mulEdge = mulTex = mulSphere = mulToon = Vector4.one;
+                mulSpecular = mulAmbient = Vector3.one;
+                mulPower = mulEdgeSize = 1f;
+                addDiffuse = addEdge = addTex = addSphere = addToon = Vector4.zero;
+                addSpecular = addAmbient = Vector3.zero;
+                addPower = addEdgeSize = 0f;
+                touched = false;
+            }
+        }
+
         MmdSkin.Rigid[] palette;
         float[] morphs;
-        Color[] colors;
+        int[] matMorphIndices;
+        float[] lastMatWeights;
+        bool[] hiddenMaterials;
+        MaterialMorphState[] matMorphs;
         MaterialPropertyBlock[] blocks;
         readonly Plane[] planes = new Plane[6];
         LODGroup cachedGroup;
         LOD[] lods;
-        bool dirty, manualPose, hasMorph, hasUV, clearVelocity, resetHistory = true;
+        bool dirty, matMorphDirty = true, manualPose, hasMorph, hasUV, clearVelocity, resetHistory = true;
         int revision, activeQuality, renderedRevision = -1, previousFrame = -1, lastDraw = -1;
         Matrix4x4 lastMatrix, previousMatrix;
         Mesh output;
-        static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
+
+        static Vector4 Mul4(Vector4 a, Vector4 b) => new(a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w);
+        static Vector3 Mul3(Vector3 a, Vector3 b) => new(a.x * b.x, a.y * b.y, a.z * b.z);
 
         public MmdAnimator animator => source ? source : GetComponent<MmdAnimator>();
         public PmxAsset Model => animator.Model;
@@ -174,6 +205,7 @@ namespace MMD.Runtime.Animation
         void Invalidate()
         {
             dirty = true;
+            matMorphDirty = true;
             resetHistory = true;
             cachedGroup = null;
         }
@@ -224,8 +256,15 @@ namespace MMD.Runtime.Animation
                 data = MmdSkinData.Acquire(Model, mesh);
                 palette = new MmdSkin.Rigid[data.bind.Length];
                 morphs = new float[Model.morphs.Length];
-                colors = new Color[Model.materials.Length];
-                blocks = new MaterialPropertyBlock[colors.Length];
+                var matIndices = new List<int>();
+                for (int i = 0; i < Model.morphs.Length; i++)
+                    if (Model.morphs[i].type == 8)
+                        matIndices.Add(i);
+                matMorphIndices = matIndices.ToArray();
+                lastMatWeights = new float[matMorphIndices.Length];
+                matMorphs = new MaterialMorphState[Model.materials.Length];
+                hiddenMaterials = new bool[Model.materials.Length];
+                blocks = new MaterialPropertyBlock[matMorphs.Length];
                 Invalidate();
             }
             int limit = quality == SkinQuality.Auto ? (int)QualitySettings.skinWeights : (int)quality;
@@ -258,8 +297,6 @@ namespace MMD.Runtime.Animation
             dirty = false;
             hasMorph = hasUV = false;
             var model = data.model;
-            for (int i = 0; i < colors.Length; i++)
-                colors[i] = model.materials[i].diffuse;
             for (int i = 0; i < morphs.Length; i++)
             {
                 ref var m = ref model.morphs[i];
@@ -273,26 +310,98 @@ namespace MMD.Runtime.Animation
                     hasMorph = true;
                 else if (m.type >= 3 && m.type <= 7)
                     hasUV = true;
-                else if (m.type == 8)
+            }
+            bool matChanged = matMorphDirty;
+            for (int k = 0; k < matMorphIndices.Length; k++)
+            {
+                float w = morphs[matMorphIndices[k]];
+                if (w != lastMatWeights[k])
                 {
-                    foreach (var o in m.offsets)
-                        for (int j = 0; j < colors.Length; j++)
-                            if (o.index == -1 || o.index == j)
-                            {
-                                Color d = o.diffuse;
-                                colors[j] = o.operation == 0 ? colors[j] * Color.LerpUnclamped(Color.white, d, w) : colors[j] + d * w;
-                            }
+                    lastMatWeights[k] = w;
+                    matChanged = true;
                 }
             }
-            for (int i = 0; i < colors.Length; i++)
+            if (matChanged)
             {
-                if (colors[i] == (Color)model.materials[i].diffuse)
+                matMorphDirty = false;
+                for (int i = 0; i < matMorphs.Length; i++)
+                    matMorphs[i].Reset();
+                for (int k = 0; k < matMorphIndices.Length; k++)
                 {
-                    blocks[i]?.Clear();
-                    continue;
+                    float w = lastMatWeights[k];
+                    if (w == 0f)
+                        continue;
+                    ref var m = ref model.morphs[matMorphIndices[k]];
+                    foreach (var o in m.offsets)
+                    {
+                        int first = o.index == -1 ? 0 : o.index;
+                        int last = o.index == -1 ? matMorphs.Length - 1 : o.index;
+                        if (first < 0 || last >= matMorphs.Length)
+                            continue;
+                        for (int j = first; j <= last; j++)
+                        {
+                            ref var st = ref matMorphs[j];
+                            st.touched = true;
+                            if (o.operation == 0)
+                            {
+                                st.mulDiffuse = Mul4(st.mulDiffuse, Vector4.LerpUnclamped(Vector4.one, o.diffuse, w));
+                                st.mulSpecular = Mul3(st.mulSpecular, Vector3.LerpUnclamped(Vector3.one, o.specular, w));
+                                st.mulPower *= Mathf.LerpUnclamped(1f, o.power, w);
+                                st.mulAmbient = Mul3(st.mulAmbient, Vector3.LerpUnclamped(Vector3.one, o.ambient, w));
+                                st.mulEdge = Mul4(st.mulEdge, Vector4.LerpUnclamped(Vector4.one, o.edge, w));
+                                st.mulEdgeSize *= Mathf.LerpUnclamped(1f, o.edgeSize, w);
+                                st.mulTex = Mul4(st.mulTex, Vector4.LerpUnclamped(Vector4.one, o.textureTint, w));
+                                st.mulSphere = Mul4(st.mulSphere, Vector4.LerpUnclamped(Vector4.one, o.sphereTint, w));
+                                st.mulToon = Mul4(st.mulToon, Vector4.LerpUnclamped(Vector4.one, o.toonTint, w));
+                            }
+                            else
+                            {
+                                st.addDiffuse += o.diffuse * w;
+                                st.addSpecular += o.specular * w;
+                                st.addPower += o.power * w;
+                                st.addAmbient += o.ambient * w;
+                                st.addEdge += o.edge * w;
+                                st.addEdgeSize += o.edgeSize * w;
+                                st.addTex += o.textureTint * w;
+                                st.addSphere += o.sphereTint * w;
+                                st.addToon += o.toonTint * w;
+                            }
+                        }
+                    }
                 }
-                blocks[i] ??= new MaterialPropertyBlock();
-                blocks[i].SetColor(BaseColor, colors[i]);
+                for (int i = 0; i < matMorphs.Length; i++)
+                {
+                    ref var st = ref matMorphs[i];
+                    ref var s = ref model.materials[i];
+                    if (!st.touched)
+                    {
+                        blocks[i]?.Clear();
+                        hiddenMaterials[i] = s.diffuse.w <= 0.001f;
+                        continue;
+                    }
+                    var diffuse = Mul4(s.diffuse, st.mulDiffuse) + st.addDiffuse;
+                    diffuse.w = Mathf.Clamp01(diffuse.w);
+                    hiddenMaterials[i] = diffuse.w <= 0.001f;
+                    var block = blocks[i] ??= new MaterialPropertyBlock();
+                    var specular = Mul3(s.specular, st.mulSpecular) + st.addSpecular;
+                    float power = Mathf.Max(0f, s.power * st.mulPower + st.addPower);
+                    var ambient = Mul3(s.ambient, st.mulAmbient) + st.addAmbient;
+                    var edge = Mul4(s.edge, st.mulEdge) + st.addEdge;
+                    edge.w = Mathf.Clamp01(edge.w);
+                    float edgeSize = Mathf.Max(0f, s.edgeSize * st.mulEdgeSize + st.addEdgeSize);
+                    block.SetColor(MmdShaderProperties.BaseColorId, MmdShaderProperties.ToShaderColor(diffuse));
+                    block.SetColor(MmdShaderProperties.AmbientColorId, MmdShaderProperties.ToShaderColor(ambient));
+                    block.SetColor(MmdShaderProperties.SpecularColorId, MmdShaderProperties.ToShaderColor(specular));
+                    block.SetFloat(MmdShaderProperties.SpecularPowerId, power);
+                    block.SetColor(MmdShaderProperties.EdgeColorId, MmdShaderProperties.ToShaderColor(edge));
+                    block.SetFloat(MmdShaderProperties.EdgeWidthId, edgeSize);
+                    block.SetVector(MmdShaderProperties.TextureMulId, st.mulTex);
+                    block.SetVector(MmdShaderProperties.TextureAddId, st.addTex);
+                    block.SetVector(MmdShaderProperties.SphereMulId, st.mulSphere);
+                    block.SetVector(MmdShaderProperties.SphereAddId, st.addSphere);
+                    block.SetVector(MmdShaderProperties.ToonMulId, st.mulToon);
+                    block.SetVector(MmdShaderProperties.ToonAddId, st.addToon);
+                }
             }
             return true;
         }
@@ -437,7 +546,7 @@ namespace MMD.Runtime.Animation
             var matrix = transform.localToWorldMatrix;
             for (int i = 0; i < materials.Length; i++)
             {
-                if (!materials[i])
+                if (!materials[i] || (hiddenMaterials != null && i < hiddenMaterials.Length && hiddenMaterials[i]))
                     continue;
                 rp.material = materials[i];
                 var block = i < blocks.Length ? blocks[i] : null;

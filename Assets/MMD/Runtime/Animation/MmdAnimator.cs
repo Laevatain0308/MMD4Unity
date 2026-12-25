@@ -13,7 +13,7 @@ namespace MMD.Runtime.Animation
         void Reset();
     }
 
-    [ExecuteAlways, DisallowMultipleComponent]
+    [ExecuteAlways, DisallowMultipleComponent, Icon("UnityEngine/Animator Icon")]
     public sealed class MmdAnimator : MonoBehaviour
     {
         [SerializeField, HideInInspector] PmxAsset model;
@@ -25,13 +25,13 @@ namespace MMD.Runtime.Animation
         [Range(1, 256)] public int physicsCacheMiB = 16;
         [Range(0, 10)] public int physicsLookAhead = 2;
         MmdPhysicsSession session;
-        double sampleTime;
-        float sampleWeight;
+        [System.NonSerialized] double sampleTime;
+        [System.NonSerialized] float sampleWeight;
         public bool PhysicsPending => session?.Pending == true;
         public long PhysicsCacheBytes => session?.Bytes ?? 0;
         public double PhysicsThrough => session?.Through ?? 0;
-        public string PhysicsError { get; private set; }
-        public int PhysicsGeneration { get; private set; }
+        [field: System.NonSerialized] public string PhysicsError { get; private set; }
+        [field: System.NonSerialized] public int PhysicsGeneration { get; private set; }
 
         readonly Dictionary<VmdAsset, MmdBinding> bindings = new();
         readonly List<string> diagnostics = new();
@@ -104,8 +104,8 @@ namespace MMD.Runtime.Animation
         void FailPhysics(string reason)
         {
             InvalidatePhysics();
-            PhysicsError = reason;
-            Debug.LogError("MMD physics disabled for this session. " + reason, this);
+            PhysicsError = string.IsNullOrEmpty(reason) ? "Unknown physics simulation error." : reason;
+            Debug.LogError("MMD physics disabled for this session. " + PhysicsError, this);
         }
 
         IMmdPhysicsStage Stage(MmdMixer mixer, double time, float weight)
@@ -113,11 +113,11 @@ namespace MMD.Runtime.Animation
             if (physicsStage != null) return physicsStage;
             if (!applyPhysics || model.rigidBodies == null || model.rigidBodies.Length == 0)
             {
-                if (session != null || PhysicsError != null) InvalidatePhysics();
+                if (session != null || !string.IsNullOrEmpty(PhysicsError)) InvalidatePhysics();
                 return null;
             }
             if (session != null && !session.Current(this, mixer.Clips, time, weight)) InvalidatePhysics();
-            if (session == null && PhysicsError == null)
+            if (session == null && string.IsNullOrEmpty(PhysicsError))
             {
                 try
                 {
@@ -135,7 +135,7 @@ namespace MMD.Runtime.Animation
 
         bool PublishPhysics(bool wait)
         {
-            if (session == null) return PhysicsError == null;
+            if (session == null) return string.IsNullOrEmpty(PhysicsError);
             if (!session.Pending && session.Failure == null) return true;
             if (!applyPhysics || owner == null || !session.Current(this, owner.Clips, sampleTime, sampleWeight))
             {

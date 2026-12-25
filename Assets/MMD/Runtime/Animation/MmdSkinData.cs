@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using MMD.Runtime.Assets;
@@ -15,11 +16,14 @@ namespace MMD.Runtime.Animation
         public readonly Matrix4x4[] bind;
         public readonly BoneWeight[] weights;
         public readonly Vector3[] positions, normals;
+        public readonly NativeArray<Vector4> tangents;
+        public bool HasTangents => tangents.Length != 0;
         public readonly Vector2[] uv;
         public readonly Vector4[][] extra;
+        public readonly float[] edgeScaleOffset;
         public readonly int[][] triangles;
         public readonly byte[] modes;
-        public GraphicsBuffer rest, special, deltas, restUV;
+        public GraphicsBuffer rest, special, deltas, restUV, restTangents;
         int users;
 
         public static MmdSkinData Acquire(PmxAsset p, Mesh m)
@@ -51,6 +55,12 @@ namespace MMD.Runtime.Animation
                 if (extra[i].Length != m.vertexCount)
                     throw new ArgumentException("Missing additional PMX UV channel");
             }
+            edgeScaleOffset = new float[m.vertexCount];
+            var edgeChannel = new List<Vector2>();
+            m.GetUVs(6, edgeChannel);
+            if (edgeChannel.Count == m.vertexCount)
+                for (int i = 0; i < m.vertexCount; i++)
+                    edgeScaleOffset[i] = edgeChannel[i].x;
             triangles = new int[m.subMeshCount][];
             for (int i = 0; i < triangles.Length; i++)
                 triangles[i] = m.GetTriangles(i);
@@ -58,6 +68,14 @@ namespace MMD.Runtime.Animation
             // Use highest influences first for quality reduction and DQ hemisphere choice.
             for (int i = 0; i < weights.Length; i++)
                 weights[i] = Sort(weights[i]);
+
+            // The same immutable input feeds every instance, both CPU jobs and GPU upload.
+            if (m.HasVertexAttribute(VertexAttribute.Tangent))
+            {
+                using var source = Mesh.AcquireReadOnlyMeshData(m);
+                tangents = new NativeArray<Vector4>(m.vertexCount, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                source[0].GetTangents(tangents);
+            }
         }
 
         static BoneWeight Sort(BoneWeight w)
@@ -201,6 +219,11 @@ namespace MMD.Runtime.Animation
                 entries = new Delta[offset];
             }
             rest = Upload(vertices, 64);
+            if (HasTangents)
+            {
+                restTangents = new GraphicsBuffer(GraphicsBuffer.Target.Structured, count, 16);
+                restTangents.SetData(tangents);
+            }
             special = Upload(sdefs, 48);
             deltas = Upload(entries, 32);
             restUV = Upload(channels, 4);
@@ -212,7 +235,10 @@ namespace MMD.Runtime.Animation
                 return;
             if (cache.TryGetValue((model, mesh), out var entry) && entry == this)
                 cache.Remove((model, mesh));
+            if (tangents.IsCreated)
+                tangents.Dispose();
             rest?.Dispose();
+            restTangents?.Dispose();
             special?.Dispose();
             deltas?.Dispose();
             restUV?.Dispose();
