@@ -70,6 +70,7 @@ try
             nat.updateWhenOffscreen = false;
             skin.quality = SkinQuality.Bone4;
             skin.localBounds = nat.localBounds;
+            actor.applyPhysics = false;
             actor.applyMorphs = false;
             var motion = AssetDatabase.FindAssets("t:VmdAsset", new[] { "Assets/MMDLocal" })
                 .Select(x => AssetDatabase.LoadAssetAtPath<VmdAsset>(AssetDatabase.GUIDToAssetPath(x)))

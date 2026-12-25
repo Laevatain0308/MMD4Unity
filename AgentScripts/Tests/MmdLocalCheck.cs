@@ -201,6 +201,7 @@ namespace MMD.Tests
             var track = timeline.CreateTrack<MmdTrack>();
             var director = host.AddComponent<PlayableDirector>();
             var actor = character.GetComponent<MmdAnimator>();
+            actor.applyPhysics = false; // Isolate the pre-physics reference pose.
             var skin = character.GetComponent<MmdSkinnedMeshRenderer>();
             var original = skin.currentMesh;
             var before = actor.Bones.Select(t => t.localPosition).ToArray();

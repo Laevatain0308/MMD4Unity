@@ -90,6 +90,7 @@ namespace MMD.Tests
                 var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
                 go.GetComponent<MmdSkinnedMeshRenderer>().enabled = false;
                 var actor = go.GetComponent<MmdAnimator>();
+            actor.applyPhysics = false; // Isolate the pre-physics reference pose.
                 var director = go.AddComponent<PlayableDirector>();
                 var track = timeline.CreateTrack<MmdTrack>();
                 var clip = track.CreateClip<MmdClip>();
