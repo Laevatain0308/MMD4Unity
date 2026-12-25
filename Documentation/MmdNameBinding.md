@@ -5,9 +5,9 @@
 ## 数据与查找
 
 - PmxAsset.boneNames 和 morphNames 与原表一一对齐，原始本地名、英文名和索引仍在各自记录中喵。IK 与控制骨骼共用修复名，只索引带 0x20 标志的骨骼喵。
-- VmdAsset 的每条 Track 保存 name、有效字节 sourceHex、按帧号稳定排序的稀疏 indices，重帧保留文件顺序喵。IK 的 indices 和 switchIndices 共同定位 visibility[i].ik[j] 喵。原始记录不重排，ModelField、BoneField、MorphField、IkField 可查看含填充的完整原始字节喵。
+- VmdAsset 的每条 Track 保存 name、有效字节 sourceHex、按帧号稳定排序的稀疏 indices，重帧保留文件顺序喵。IK 的 indices 和 switchIndices 共同定位 visibility[i].ik[j] 喵。原始记录不重排，只有 MmdReader.Parse 返回的导入中间态可通过 ModelField、BoneField、MorphField、IkField 查看含填充的完整原始字节喵。导入后的资产只在轨道保存一次有效名称字节，不保存源文件副本喵。
 - 分组按首个 NUL 前的字节进行，首字节为零时记录到下一个 NUL，拒绝自动匹配喵。独立源轨道若归入相同名称，保留各自记录并将查找名留空，避免静默覆盖喵。已经写成完全相同字节的两条历史轨道无法可靠拆分喵。
-- IK 始终保留 20 字节，默认与 Blender mmd_tools 一样取前 15 字节解释，Full Ik Names 可使用完整字段喵。查找时还接受唯一的 16–20 字节原始 IK 名喵。
+- IK 读取固定 20 字节，默认与 Blender mmd_tools 一样取前 15 字节解释，Full Ik Names 可使用完整字段喵。查找时还接受唯一的 16–20 字节原始 IK 名喵。
 - 每个模型可缓存一个 MmdTrackLookup，每条轨道只需查找一次，返回原始索引或 -1 喵。
 
 ```csharp
@@ -39,7 +39,8 @@ PMX 按 [mmd_tools 的模型修复操作](https://github.com/MMD-Blender/blender
 ```sh
 unity command script run --file AgentScripts/Tests/MmdTests.cs --entry MMD.Tests.MmdTests.All
 unity command script run --file AgentScripts/Tests/MmdNameTests.cs --entry MMD.Tests.MmdNameTests.All
+unity command script run --file AgentScripts/Tests/MmdAnimationTests.cs --entry MMD.Tests.MmdAnimationTests.All
 unity command script run --file AgentScripts/Tests/MmdLocalCheck.cs --entry MMD.Tests.MmdLocalCheck.All --timeout 180
 ```
 
-最后一项需要 Assets/MMDLocal 下的本地样本，逐份重导、卸载读回、核对所有字段与纹理网格、检查跨格式依赖和稀疏索引覆盖，再交叉查找喵。原版对照实验可用 AgentScripts/Generators/GenerateNameProbe.py 生成独立样本，不能将本项目结果当作原版实测喵。
+最后一项需要 Assets/MMDLocal 下的本地样本，逐份重导、卸载读回、核对运行时字段、纹理、网格和特殊蒙皮参数，检查跨格式依赖和稀疏索引覆盖，再交叉执行 [Timeline 验证](MmdTimeline.md)喵。原版对照实验可用 AgentScripts/Generators/GenerateNameProbe.py 生成独立样本，不能将本项目结果当作原版实测喵。
