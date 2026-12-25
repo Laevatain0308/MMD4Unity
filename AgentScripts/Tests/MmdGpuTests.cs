@@ -60,7 +60,9 @@ namespace MMD.Tests
                 }
                 m.vertices = Enumerable.Repeat(Vector3.right * 2, 5).ToArray();
                 m.normals = Enumerable.Repeat(Vector3.right, 5).ToArray();
+                m.tangents = Enumerable.Range(0, 5).Select(i => new Vector4(0, 1, 0, i % 2 == 0 ? 1 : -1)).ToArray();
                 m.uv = new Vector2[5];
+                m.SetUVs(6, Enumerable.Repeat(new Vector2(.25f, 0), 5).ToArray());
                 m.SetUVs(1, Enumerable.Repeat(Vector4.one, 5).ToArray());
                 m.triangles = new[] { 0, 1, 2, 2, 3, 4 };
                 m.bindposes = Enumerable.Repeat(Matrix4x4.identity, 4).ToArray();
@@ -78,34 +80,78 @@ namespace MMD.Tests
                 r.updateWhenOffscreen = true;
                 r.quality = SkinQuality.Bone4;
                 cam.Render();
-                var pn = Read<Vector3>(r.GetVertexBuffer());
+                var vertices = Read<MmdSkin.GpuVertex>(r.GetVertexBuffer());
                 var diagonal = new Vector3(1, 1, 0).normalized;
                 var expected = new[]{new Vector3(2,2,0),new Vector3(2,1,0),new Vector3(2,1,0),
                     new Vector3(1.75f,.25f,0)+diagonal,new Vector3(1+Mathf.Sqrt(2),1,0)};
+                void CheckFrame(MmdSkin.GpuVertex[] gpu)
+                {
+                    r.BakeMesh(snapshot);
+                    var tangents = snapshot.tangents;
+                    var normals = snapshot.normals;
+                    Check(gpu.Length == 5 && tangents.Length == 5 && snapshot.GetVertexAttributeDimension(VertexAttribute.Tangent) == 4, "TANGENT layout");
+                    var edge = new System.Collections.Generic.List<Vector2>();
+                    snapshot.GetUVs(6, edge);
+                    Check(edge.Count == 5 && edge[4].x == .25f, "edge channel");
+                    for (int i = 0; i < 5; i++)
+                    {
+                        Vector3 t = gpu[i].tangent;
+                        Check(Vector4.Distance(tangents[i], gpu[i].tangent) < .0001f &&
+                            Vector3.Distance(normals[i], gpu[i].normal) < .0001f, "CPU/GPU frame " + i);
+                        Check(Math.Abs(t.magnitude - 1) < .0001f && Math.Abs(Vector3.Dot(t, normals[i])) < .0001f &&
+                            gpu[i].tangent.w == (i % 2 == 0 ? 1 : -1), "tangent basis " + i);
+                    }
+                }
+                CheckFrame(vertices);
                 for (int i = 0; i < 5; i++)
-                    Check(Vector3.Distance(pn[2 * i], expected[i]) < .0001f, "GPU mode " + i + " " + pn[2 * i]);
+                {
+                    Check(Vector3.Distance(vertices[i].position, expected[i]) < .0001f, "GPU mode " + i + " " + vertices[i].position);
+                    Vector3 tangent = i == 0 ? Vector3.left : new Vector3(-diagonal.x, diagonal.y, 0);
+                    Check(Vector3.Distance(vertices[i].tangent, tangent) < .0001f, "rotated tangent " + i);
+                }
                 r.quality = SkinQuality.Bone1;
                 cam.Render();
-                var one = Read<Vector3>(r.GetVertexBuffer());
-                Check(Vector3.Distance(one[8], expected[4]) < .0001f && Vector3.Distance(one[6], expected[3]) < .0001f, "quality must preserve special modes");
-                Check(Vector3.Distance(one[2], pn[2]) > .1f, "BDEF quality");
+                var one = Read<MmdSkin.GpuVertex>(r.GetVertexBuffer());
+                CheckFrame(one);
+                Check(Vector3.Distance(one[4].position, expected[4]) < .0001f && Vector3.Distance(one[3].position, expected[3]) < .0001f, "quality must preserve special modes");
+                Check(Vector3.Distance(one[1].position, vertices[1].position) > .1f && Vector4.Distance(one[1].tangent, vertices[1].tangent) > .1f, "BDEF quality");
+                r.quality = SkinQuality.Bone2;
+                bones[1].localScale = new Vector3(2, .5f, 1);
+                cam.Render();
+                CheckFrame(Read<MmdSkin.GpuVertex>(r.GetVertexBuffer()));
+                bones[1].localScale = Vector3.one;
                 r.SetBlendShapeWeight(0, 50);
                 cam.Render();
                 r.BakeMesh(snapshot);
-                var morph = Read<Vector3>(r.GetVertexBuffer());
-                Check(Vector3.Distance(morph[8], snapshot.vertices[4]) < .0001f && Vector3.Distance(morph[8], pn[8]) > .4f, "morph before QDEF");
+                var morph = Read<MmdSkin.GpuVertex>(r.GetVertexBuffer());
+                Check(Vector3.Distance(morph[4].position, snapshot.vertices[4]) < .0001f && Vector3.Distance(morph[4].position, vertices[4].position) > .4f, "morph before QDEF");
                 var uv = Read<float>(r.GetUVBuffer());
                 Check(uv[2] == 1 && uv[5] == 1, "extra UV");
                 r.bones = Enumerable.Repeat(bones[0], 4).ToArray();
                 cam.Render();
-                Check(Vector3.Distance(Read<Vector3>(r.GetVertexBuffer())[0], Vector3.right * 2) < .0001f, "rebind");
+                Check(Vector3.Distance(Read<MmdSkin.GpuVertex>(r.GetVertexBuffer())[0].position, Vector3.right * 2) < .0001f, "rebind");
                 r.bones = null;
                 var alternate = Object.Instantiate(m);
                 try
                 {
+                    alternate.tangents = null;
                     r.sharedMesh = alternate;
                     cam.Render();
                     Check(r.sharedMesh == alternate && r.GetBlendShapeWeight(0) == 50, "compatible mesh replacement");
+                    var compact = Read<MmdSkin.GpuVertexNoTangents>(r.GetVertexBuffer());
+                    var cpu = r.currentMesh;
+                    Check(compact.Length == 5 && !cpu.HasVertexAttribute(VertexAttribute.Tangent), "compact skin layout");
+                    r.BakeMesh(snapshot);
+                    Check(!snapshot.HasVertexAttribute(VertexAttribute.Tangent), "reused target retained tangents");
+                    var pos = cpu.vertices;
+                    var normals = cpu.normals;
+                    for (int i = 0; i < compact.Length; i++)
+                        Check(Vector3.Distance(compact[i].position, pos[i]) < .0001f &&
+                            Vector3.Distance(compact[i].normal, normals[i]) < .0001f, "compact frame " + i);
+                    Check(Read<float>(r.GetUVBuffer())[5] == 1 && cpu.uv2[0].x == 1, "compact UV");
+                    snapshot.vertices = new Vector3[5];
+                    r.BakeMesh(snapshot);
+                    Check(snapshot.vertices.SequenceEqual(pos), "external bake target must be refreshed");
                     r.sharedMesh = m;
                 }
                 finally { Object.DestroyImmediate(alternate); }
@@ -125,13 +171,14 @@ namespace MMD.Tests
                 Check(r.skinningDispatches == prior + 1, "LOD selection");
                 r.forceCPU = true;
                 cam.Render();
-                Check(!r.gpuSkinning && r.currentMesh.vertexCount == 5, "CPU fallback");
+                Check(!r.gpuSkinning && r.currentMesh.vertexCount == 5 && r.currentMesh.tangents.Length == 5, "CPU fallback");
                 r.forceCPU = false;
                 root.transform.localScale = Vector3.one * 2;
                 r.BakeMesh(snapshot, true);
                 Check(Vector3.Distance(snapshot.vertices[0], expected[0] * 2) < .0001f, "BakeMesh scale");
+                Check(Vector4.Distance(snapshot.tangents[0], vertices[0].tangent) < .0001f, "BakeMesh tangent");
                 cam.targetTexture = null;
-                return "GPU BDEF1/2/4, SDEF, QDEF, quality, UV, morph order, rebinding, scaled snapshot passed";
+                return "GPU BDEF1/2/4, SDEF, QDEF, tangents, quality, UV, morph order, rebinding, scaled snapshot passed";
             }
             finally
             {

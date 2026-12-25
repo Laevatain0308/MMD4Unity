@@ -12,7 +12,7 @@ using MMD.Runtime.Assets;
 using Object = UnityEngine.Object;
 using SW = System.Diagnostics.Stopwatch;
 
-static Vector3[] Read(GraphicsBuffer buffer)
+static T[] Read<T>(GraphicsBuffer buffer) where T : struct
 {
     using (buffer)
     {
@@ -20,8 +20,15 @@ static Vector3[] Read(GraphicsBuffer buffer)
         request.WaitForCompletion();
         if (request.hasError)
             throw new Exception("GPU readback failure");
-        return request.GetData<Vector3>().ToArray();
+        return request.GetData<T>().ToArray();
     }
+}
+
+static Vector3[] ReadPositions(GraphicsBuffer buffer)
+{
+    return buffer.stride == 24
+        ? Read<MmdSkin.GpuVertexNoTangents>(buffer).Select(v => v.position).ToArray()
+        : Read<MmdSkin.GpuVertex>(buffer).Select(v => v.position).ToArray();
 }
 
 if (!Application.isPlaying) throw new Exception("Requires Play Mode");
@@ -130,15 +137,15 @@ try
             skin.enabled = true;
             Eval(10);
             await Awaitable.NextFrameAsync();
-            var prev = Read(skin.GetVertexBuffer());
+            var prev = ReadPositions(skin.GetVertexBuffer());
             Eval(11);
             await Awaitable.NextFrameAsync();
-            var current = Read(skin.GetVertexBuffer());
-            var velocity = Read(skin.GetVelocityBuffer());
+            var current = ReadPositions(skin.GetVertexBuffer());
+            var velocity = Read<Vector3>(skin.GetVelocityBuffer());
             float peak = 0, error = 0;
             for (int i = 0; i < velocity.Length; i++)
             {
-                var expected = current[i * 2] - prev[i * 2];
+                var expected = current[i] - prev[i];
                 peak = Math.Max(peak, expected.magnitude);
                 error = Math.Max(error, (expected - velocity[i]).magnitude);
             }

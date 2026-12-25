@@ -7,6 +7,7 @@ using UnityEditor;
 using UnityEngine;
 using MMD.Runtime.Assets;
 using MMD.Editor.Readers;
+using MMD.Editor.Importers;
 using Object = UnityEngine.Object;
 
 namespace MMD.Tests
@@ -241,6 +242,77 @@ namespace MMD.Tests
             return stream.ToArray();
         }
 
+        // Two skewed triangles sharing an edge, plus a mirrored island. Reference tangents
+        // from Unity 6000.6 ModelImporter (FBX, CalculateMikk), in the original PMX order.
+        static void TangentImport()
+        {
+            using var bytes = new MemoryStream();
+            using var w = new BinaryWriter(bytes);
+            w.Write(Encoding.ASCII.GetBytes("PMX "));
+            w.Write(2.0f);
+            w.Write(new byte[] { 8, 1, 0, 1, 1, 1, 1, 1, 1 });
+            w.Write(new byte[16]); // Empty titles and comments.
+            w.Write(7);
+            void Vertex(float x, float y, float u, float v)
+            {
+                w.Write(x); w.Write(y); w.Write(0f);
+                w.Write(0f); w.Write(0f); w.Write(1f);
+                w.Write(u); w.Write(1 - v);
+                w.Write((ushort)0); // BDEF1, bone 0.
+                w.Write(1f);
+            }
+            Vertex(0, 0, 0, 0);
+            Vertex(-1, 0, .75f, .25f);
+            Vertex(-1, 2, 1, 1);
+            Vertex(0, 1, 0, 1);
+            Vertex(-2, 0, 1, 0);
+            Vertex(-3, 0, 0, 0);
+            Vertex(-3, 1, 0, 1);
+            w.Write(9);
+            w.Write(new byte[] { 0, 2, 1, 0, 3, 2, 4, 6, 5 });
+            w.Write(0); // Textures.
+            w.Write(1); // One material with no textures.
+            w.Write(new byte[8 + 44 + 1 + 20]);
+            w.Write(new byte[] { 255, 255, 0, 1, 0 });
+            w.Write(0); w.Write(9);
+            w.Write(1); // One root bone.
+            w.Write(4); w.Write(Encoding.UTF8.GetBytes("root"));
+            w.Write(new byte[4 + 12]);
+            w.Write((byte)255);
+            w.Write(new byte[4 + 2 + 12]);
+            w.Write(new byte[16]); // No morphs, display frames, bodies or joints.
+
+            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/MmdTangentTest.pmx");
+            File.WriteAllBytes(path, bytes.ToArray());
+            try
+            {
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+                Check(mesh && mesh.vertexCount == 7, "PMX tangent fixture");
+                var expected = new[] {
+                    new Vector4(-.974724f, -.223410f, 0, -1), new Vector4(-.832050f, -.554700f, 0, -1),
+                    new Vector4(-.998832f, -.048327f, 0, -1), new Vector4(-.707107f, .707107f, 0, -1),
+                    new Vector4(1, 0, 0, 1), new Vector4(1, 0, 0, 1), new Vector4(1, 0, 0, 1)
+                };
+                var actual = mesh.tangents;
+                Check(actual.Length == expected.Length, "missing tangent channel");
+                for (int i = 0; i < actual.Length; i++)
+                    Check(Vector4.Distance(actual[i], expected[i]) < 1e-5f, $"FBX tangent {i}: {actual[i]}");
+                var importer = (PmxImporter)AssetImporter.GetAtPath(path);
+                importer.tangents = PmxImporter.TangentMode.None;
+                EditorUtility.SetDirty(importer);
+                importer.SaveAndReimport();
+                mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+                Check(mesh && mesh.vertexCount == 7 && mesh.tangents.Length == 0, "Tangents None");
+                importer = (PmxImporter)AssetImporter.GetAtPath(path);
+                importer.tangents = PmxImporter.TangentMode.Calculate;
+                EditorUtility.SetDirty(importer);
+                importer.SaveAndReimport();
+                Check(AssetDatabase.LoadAssetAtPath<Mesh>(path).tangents.SequenceEqual(actual), "restored tangent channel");
+            }
+            finally { AssetDatabase.DeleteAsset(path); }
+        }
+
         public static string All()
         {
             var p = MmdReader.Parse<PmxAsset>(Model());
@@ -290,7 +362,8 @@ namespace MMD.Tests
             var broken = MmdReader.Parse<PmxAsset>(Model().Take(120).ToArray());
             Check(broken.warnings.Any(x => x.Contains("Incomplete")), "truncated");
             Object.DestroyImmediate(broken);
-            return "PMX 2.1, VMD 1/2, extensions and truncation passed";
+            TangentImport();
+            return "PMX 2.0 FBX tangent parity, PMX 2.1, VMD 1/2, extensions and truncation passed";
         }
     }
 }

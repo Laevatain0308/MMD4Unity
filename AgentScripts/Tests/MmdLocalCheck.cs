@@ -11,6 +11,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Timeline;
 using MMD.Runtime.Assets;
 using MMD.Editor.Readers;
+using MMD.Editor.Importers;
 using MMD.Runtime.Animation;
 using Object = UnityEngine.Object;
 
@@ -95,6 +96,7 @@ namespace MMD.Tests
                 {
                     var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
                     Require(mesh.triangles.SequenceEqual(raw.indices) && mesh.vertices.SequenceEqual(raw.vertices.Select(x => x.position)), "geometry");
+                    CheckTangentLayout(path, mesh);
                     Require(model.deform.SequenceEqual(raw.vertices.Select(x => x.deform)), "skin modes");
                     Require(model.sdef.Length == raw.vertices.Count(x => x.deform == 3), "SDEF count");
                     foreach (var s in model.sdef)
@@ -158,25 +160,91 @@ namespace MMD.Tests
         }
 
 
+        // Independent of the material preset and of the local VMD selection.
+        public static string Tangents()
+        {
+            var paths = Directory.GetFiles("Assets/MMDLocal", "*.pmx", SearchOption.AllDirectories);
+            Require(paths.Length > 0, "Missing local PMX");
+            return string.Join("\n", paths.Select(CheckTangents));
+        }
+
+        static void CheckTangentLayout(string path, Mesh mesh)
+        {
+            var importer = (PmxImporter)AssetImporter.GetAtPath(path);
+            bool expected = importer.tangents == PmxImporter.TangentMode.Calculate;
+            Require(mesh.HasVertexAttribute(VertexAttribute.Tangent) == expected &&
+                (!expected || mesh.GetVertexAttributeDimension(VertexAttribute.Tangent) == 4), "PMX tangent layout " + path);
+        }
+
+        static string CheckTangents(string path)
+        {
+            var scene = EditorSceneManager.NewPreviewScene();
+            var baked = new Mesh();
+            var rt = RenderTexture.GetTemporary(32, 32, 24);
+            var previous = RenderTexture.active;
+            try
+            {
+                var root = (GameObject)Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(path), scene);
+                var skin = root.GetComponent<MmdSkinnedMeshRenderer>();
+                var source = skin.sharedMesh;
+                var tangents = source.tangents;
+                CheckTangentLayout(path, source);
+                Require(source.vertexCount == skin.Model.vertexCount, "imported vertex count " + path);
+                skin.BakeMesh(baked);
+                Require(tangents.SequenceEqual(baked.tangents), "rest tangents " + path);
+                var camera = root.AddComponent<Camera>();
+                camera.enabled = false;
+                camera.scene = scene;
+                camera.targetTexture = rt;
+                skin.forceCPU = false;
+                skin.updateWhenOffscreen = true;
+                skin.forceRenderingOff = true;
+                var bone = skin.bones[0];
+                bone.localRotation *= Quaternion.Euler(13, 25, 41);
+                camera.Render();
+                float error = CheckGpu(skin);
+                skin.BakeMesh(baked);
+                var posed = baked.tangents;
+                Require(posed.Length == tangents.Length && (posed.Length == 0 || !posed.SequenceEqual(tangents)), "posed tangents " + path);
+                for (int i = 0; i < posed.Length; i++)
+                    Require(Mathf.Abs(tangents[i].w) == 1 && posed[i].w == tangents[i].w, "handedness");
+                camera.targetTexture = null;
+                return $"{path} vertices={source.vertexCount} maximum GPU/CPU error={error}";
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                EditorSceneManager.ClosePreviewScene(scene);
+                RenderTexture.ReleaseTemporary(rt);
+                Object.DestroyImmediate(baked);
+            }
+        }
+
         static float CheckGpu(MmdSkinnedMeshRenderer skin)
         {
             Require(skin.gpuSkinning && skin.skinningDispatches > 0, "GPU skinning unavailable");
             var snapshot = skin.currentMesh;
             var positions = snapshot.vertices;
             var normals = snapshot.normals;
+            var tangents = snapshot.tangents;
             using var stream = skin.GetVertexBuffer();
             var request = AsyncGPUReadback.Request(stream);
             request.WaitForCompletion();
-            Require(!request.hasError && stream.stride == 24, "GPU readback");
-            var result = request.GetData<Vector3>();
+            bool hasTangents = skin.sharedMesh.HasVertexAttribute(VertexAttribute.Tangent);
+            Require(!request.hasError && stream.stride == (hasTangents ? 40 : 24) &&
+                tangents.Length == (hasTangents ? positions.Length : 0), "GPU readback");
+            var result = hasTangents ? request.GetData<MmdSkin.GpuVertex>() : default;
+            var compact = hasTangents ? default : request.GetData<MmdSkin.GpuVertexNoTangents>();
             float error = 0;
             for (int i = 0; i < positions.Length; i++)
             {
-                float dp = Vector3.Distance(positions[i], result[i * 2]);
-                float dn = Vector3.Distance(normals[i], result[i * 2 + 1]);
-                if (!(dp < .0002f && dn < .0002f))
-                    throw new Exception($"GPU vertex {i} type={skin.Model.deform[i]} position error={dp}, normal error={dn} expected={positions[i]} actual={result[i * 2]}");
-                error = Math.Max(error, Math.Max(dp, dn));
+                var point = hasTangents ? result[i].position : compact[i].position;
+                float dp = Vector3.Distance(positions[i], point);
+                float dn = Vector3.Distance(normals[i], hasTangents ? result[i].normal : compact[i].normal);
+                float dt = hasTangents ? Vector4.Distance(tangents[i], result[i].tangent) : 0;
+                if (!(dp < .0002f && dn < .0002f && dt < .0002f))
+                    throw new Exception($"GPU vertex {i} type={skin.Model.deform[i]} position error={dp}, normal error={dn}, tangent error={dt} expected={positions[i]} actual={point}");
+                error = Math.Max(error, Math.Max(dt, Math.Max(dp, dn)));
             }
             using var tex = skin.GetUVBuffer();
             var texRequest = AsyncGPUReadback.Request(tex);
