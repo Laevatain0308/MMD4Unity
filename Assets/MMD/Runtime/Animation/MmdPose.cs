@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using MMD.Runtime.Assets;
+
+namespace MMD.Runtime.Animation
+{
+    sealed class MmdBinding
+    {
+        delegate int Find(string name,out IReadOnlyList<int> ambiguous);
+        readonly int[] bones,morphs,ik;
+        readonly VmdAsset.Track[] tracks;
+        public readonly VmdAsset motion;
+        public readonly List<string> issues=new();
+        public bool Current=>motion && tracks==motion.boneTracks;
+        public MmdBinding(VmdAsset v,MmdTrackLookup lookup)
+        {
+            motion=v;
+            tracks=v.boneTracks;
+            bones=Map(tracks,lookup.Bone,"Bone");
+            morphs=Map(v.morphTracks,lookup.Morph,"Morph");
+            ik=Map(v.ikTracks,lookup.IK,"IK");
+        }
+
+        int[] Map(VmdAsset.Track[] rows,Find find,string label)
+        {
+            var ids=new int[rows.Length];
+            var used=new Dictionary<int,int>();
+            for(int i=0;i<ids.Length;i++)
+            {
+                var t=rows[i];
+                int id=ids[i]=find(t.name,out var candidates);
+                if(id<0)
+                {
+                    string reason=candidates.Count>0?"ambiguous "+string.Join(",",candidates):
+                        string.IsNullOrEmpty(t.name)?"unresolved "+t.sourceHex:"unmatched";
+                    issues.Add($"{motion.name} / {label} {t.name} ({reason})");
+                }
+                else if(!used.TryAdd(id,i))
+                {
+                    ids[used[id]]=ids[i]=-1;
+                    issues.Add($"{motion.name} / {label} ambiguous tracks for #{id}");
+                }
+            }
+            return ids;
+        }
+
+        public void Sample(MmdPose pose,double frame,float weight)
+        {
+            for(int i=0;i<bones.Length;i++)
+            {
+                int id=bones[i];
+                if(id<0) continue;
+                MmdSampler.Bone(motion,tracks[i],frame,out var p,out var q);
+                pose.offset[id]+=p*weight;
+                float total=pose.mass[id]+=weight;
+                pose.rotation[id]=Quaternion.Slerp(pose.rotation[id],q,weight/total);
+            }
+            for(int i=0;i<morphs.Length;i++)
+                if(morphs[i]>=0) pose.morph[morphs[i]]+=weight*MmdSampler.Morph(motion,motion.morphTracks[i],frame);
+            for(int i=0;i<ik.Length;i++)
+                if(ik[i]>=0 && !MmdSampler.IK(motion,motion.ikTracks[i],frame)) pose.disabled[ik[i]]+=weight;
+            if(!MmdSampler.Visible(motion,frame)) pose.hidden+=weight;
+        }
+    }
+
+    sealed class MmdPose
+    {
+        public readonly Vector3[] offset,morphOffset;
+        public readonly Quaternion[] rotation,morphRotation;
+        public readonly float[] mass,morph,disabled;
+        public float hidden;
+        readonly bool[] visiting;
+        readonly PmxAsset model;
+
+        public MmdPose(PmxAsset p)
+        {
+            model=p;
+            int n=p.bones.Length;
+            offset=new Vector3[n];
+            morphOffset=new Vector3[n];
+            morphRotation=new Quaternion[n];
+            rotation=new Quaternion[n];
+            mass=new float[n];
+            disabled=new float[n];
+            morph=new float[p.morphs.Length];
+            visiting=new bool[morph.Length];
+        }
+
+        public void Clear()
+        {
+            hidden=0;
+            Array.Clear(offset,0,offset.Length);
+            Array.Fill(rotation,Quaternion.identity);
+            Array.Clear(morphOffset,0,morphOffset.Length);
+            Array.Fill(morphRotation,Quaternion.identity);
+            Array.Clear(mass,0,mass.Length);
+            Array.Clear(disabled,0,disabled.Length);
+            Array.Clear(morph,0,morph.Length);
+        }
+
+        public void Finish(bool useMorphs)
+        {
+            for(int i=0;i<mass.Length;i++)
+                if(mass[i]<1) rotation[i]=Quaternion.Slerp(Quaternion.identity,rotation[i],mass[i]);
+            if(!useMorphs) { Array.Clear(morph,0,morph.Length); return; }
+            for(int i=0;i<morph.Length;i++)
+                if(morph[i]!=0 && model.morphs[i].type is 0 or 9) Expand(i,morph[i]);
+            for(int i=0;i<morph.Length;i++)
+            {
+                if(morph[i]==0 || model.morphs[i].type!=2) continue;
+                foreach(var o in model.morphs[i].offsets)
+                {
+                    if((uint)o.index>=mass.Length) continue;
+                    morphOffset[o.index]+=o.translation*morph[i];
+                    morphRotation[o.index]*=MmdSkeleton.Weighted(MmdSampler.Rotation(o.rotation),morph[i]);
+                }
+            }
+        }
+
+        void Expand(int i,float weight)
+        {
+            if((uint)i>=morph.Length || visiting[i]) return;
+            if(model.morphs[i].type is not (0 or 9)) { morph[i]+=weight; return; }
+            visiting[i]=true;
+            foreach(var o in model.morphs[i].offsets) Expand(o.index,weight*o.weight);
+            visiting[i]=false;
+        }
+    }
+}
