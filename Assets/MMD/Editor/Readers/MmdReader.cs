@@ -17,14 +17,14 @@ namespace MMD.Editor.Readers
         int remaining => (int)(BaseStream.Length - BaseStream.Position);
         string location => $"0x{BaseStream.Position:X}";
 
-        MmdReader(byte[] data) : base(new MemoryStream(data, false)) {}
+        MmdReader(byte[] data) : base(new MemoryStream(data, false)) { }
 
-        public static T Parse<T>(byte[] data, VmdEncoding encoding=VmdEncoding.CP932, bool fullIkNames=false) where T : MmdAsset
+        public static T Parse<T>(byte[] data, VmdEncoding encoding = VmdEncoding.CP932, bool fullIkNames = false) where T : MmdAsset
         {
             using var reader = new MmdReader(data);
             var asset = ScriptableObject.CreateInstance<T>();
             asset.source = data;
-            asset.sourceBytes=data.Length;
+            asset.sourceBytes = data.Length;
             try
             {
                 if (asset is PmxAsset p)
@@ -32,34 +32,37 @@ namespace MMD.Editor.Readers
                     reader.Model(p);
                     reader.Validate(p);
                     MmdNames.Model(p);
-                    p.vertexCount=p.vertices.Length;
-                    p.indexCount=p.indices.Length;
-                    p.displayCount=p.displays.Length;
-                    p.textureCount=p.textures.Length;
+                    p.vertexCount = p.vertices.Length;
+                    p.indexCount = p.indices.Length;
+                    p.displayCount = p.displays.Length;
+                    p.textureCount = p.textures.Length;
                 }
                 else if (asset is VmdAsset v)
                 {
-                    var codec=new MmdNameCodec((int)encoding);
-                    reader.Motion(v,codec);
+                    var codec = new MmdNameCodec((int)encoding);
+                    reader.Motion(v, codec);
                     reader.Validate(v);
-                    MmdNames.Motion(v,codec,fullIkNames);
-                    v.cameraCount=v.cameras.Length;
-                    v.lightCount=v.lights.Length;
-                    v.shadowCount=v.shadows.Length;
-                    v.visibilityOrder=Enumerable.Range(0,v.visibility.Length).OrderBy(i=>v.visibility[i].frame).ToArray();
-                    for(int i=0;i<v.bones.Length;i++)
+                    MmdNames.Motion(v, codec, fullIkNames);
+                    v.cameraCount = v.cameras.Length;
+                    v.lightCount = v.lights.Length;
+                    v.shadowCount = v.shadows.Length;
+                    v.visibilityOrder = Enumerable.Range(0, v.visibility.Length).OrderBy(i => v.visibility[i].frame).ToArray();
+                    for (int i = 0; i < v.bones.Length; i++)
                     {
-                        ref var k=ref v.bones[i];
-                        k.x=new Curve(k.interpolation,0);
-                        k.y=new Curve(k.interpolation,16);
-                        k.z=new Curve(k.interpolation,32);
-                        k.r=new Curve(k.interpolation,48);
-                        v.lastFrame=Math.Max(v.lastFrame,k.frame);
+                        ref var k = ref v.bones[i];
+                        k.x = new Curve(k.interpolation, 0);
+                        k.y = new Curve(k.interpolation, 16);
+                        k.z = new Curve(k.interpolation, 32);
+                        k.r = new Curve(k.interpolation, 48);
+                        v.lastFrame = Math.Max(v.lastFrame, k.frame);
                     }
-                    foreach(var k in v.morphs) v.lastFrame=Math.Max(v.lastFrame,k.frame);
-                    foreach(var k in v.visibility) v.lastFrame=Math.Max(v.lastFrame,k.frame);
+                    foreach (var k in v.morphs)
+                        v.lastFrame = Math.Max(v.lastFrame, k.frame);
+                    foreach (var k in v.visibility)
+                        v.lastFrame = Math.Max(v.lastFrame, k.frame);
                 }
-                else throw new ArgumentException(typeof(T).Name);
+                else
+                    throw new ArgumentException(typeof(T).Name);
             }
             catch (Exception e) when (e is EndOfStreamException || e is InvalidDataException)
             {
@@ -75,7 +78,8 @@ namespace MMD.Editor.Readers
 
         byte[] Bytes(int length)
         {
-            if (length < 0 || length > remaining) throw new InvalidDataException($"Invalid byte length {length}");
+            if (length < 0 || length > remaining)
+                throw new InvalidDataException($"Invalid byte length {length}");
             return ReadBytes(length);
         }
 
@@ -85,7 +89,8 @@ namespace MMD.Editor.Readers
             if (count < 0 || count > remaining / minimum)
                 throw new InvalidDataException($"Invalid {typeof(T).Name} count {count}");
             var rows = new T[count];
-            for (int i = 0; i < count; i++) rows[i] = read();
+            for (int i = 0; i < count; i++)
+                rows[i] = read();
             return rows;
         }
 
@@ -95,7 +100,10 @@ namespace MMD.Editor.Readers
 
         string Decode(Encoding codec, byte[] data, int length)
         {
-            try { return codec.GetString(data, 0, length); }
+            try
+            {
+                return codec.GetString(data, 0, length);
+            }
             catch (DecoderFallbackException)
             {
                 warnings.Add($"Invalid {codec.WebName} before {location}, see source file.");
@@ -103,17 +111,19 @@ namespace MMD.Editor.Readers
             }
         }
 
-        void Motion(VmdAsset v,MmdNameCodec codec)
+        void Motion(VmdAsset v, MmdNameCodec codec)
         {
-            int invalidNames=0;
+            int invalidNames = 0;
             string Fixed(int size)
             {
-                if (remaining<size) throw new EndOfStreamException();
-                var field=v.source.AsSpan((int)BaseStream.Position,size);
-                BaseStream.Position+=size;
-                int end=field.IndexOf((byte)0);
-                string text=codec.Decode(end<0 ? field : field.Slice(0,end),out bool valid);
-                if (!valid || (end==0 && field.Length>1 && field[1]!=0)) invalidNames++;
+                if (remaining < size)
+                    throw new EndOfStreamException();
+                var field = v.source.AsSpan((int)BaseStream.Position, size);
+                BaseStream.Position += size;
+                int end = field.IndexOf((byte)0);
+                string text = codec.Decode(end < 0 ? field : field.Slice(0, end), out bool valid);
+                if (!valid || (end == 0 && field.Length > 1 && field[1] != 0))
+                    invalidNames++;
                 return text;
             }
             v.signature = Fixed(30);
@@ -127,28 +137,44 @@ namespace MMD.Editor.Readers
 
             T[] Section<T>(int size, Func<T> read)
             {
-                if (remaining < 4) return Array.Empty<T>();
+                if (remaining < 4)
+                    return Array.Empty<T>();
                 var rows = Rows(size, read);
                 v.sections++;
                 return rows;
             }
-            v.bones = Section(111, () => new BoneKey {
-                bone=Fixed(15), frame=ReadUInt32(), translation=V3(), rotation=V4(), interpolation=Bytes(64)
+            v.bones = Section(111, () => new BoneKey
+            {
+                bone = Fixed(15),
+                frame = ReadUInt32(),
+                translation = V3(),
+                rotation = V4(),
+                interpolation = Bytes(64)
             });
-            v.morphs = Section(23, () => new MorphKey { morph=Fixed(15), frame=ReadUInt32(), weight=ReadSingle() });
-            v.cameras = Section(61, () => new CameraKey {
-                frame=ReadUInt32(), distance=ReadSingle(), target=V3(), rotation=V3(),
-                interpolation=Bytes(24), viewAngle=ReadUInt32(), perspectiveOff=ReadByte()
+            v.morphs = Section(23, () => new MorphKey { morph = Fixed(15), frame = ReadUInt32(), weight = ReadSingle() });
+            v.cameras = Section(61, () => new CameraKey
+            {
+                frame = ReadUInt32(),
+                distance = ReadSingle(),
+                target = V3(),
+                rotation = V3(),
+                interpolation = Bytes(24),
+                viewAngle = ReadUInt32(),
+                perspectiveOff = ReadByte()
             });
-            v.lights = Section(28, () => new LightKey { frame=ReadUInt32(), color=V3(), direction=V3() });
-            v.shadows = Section(9, () => new ShadowKey { frame=ReadUInt32(), mode=ReadByte(), distance=ReadSingle() });
-            v.visibility = Section(9, () => new VisibilityKey {
-                frame=ReadUInt32(), visible=ReadByte(),
-                ikOffset=(int)BaseStream.Position+4,
-                ik=Rows(21, () => new Switch { bone=Fixed(20), enabled=ReadByte() })
+            v.lights = Section(28, () => new LightKey { frame = ReadUInt32(), color = V3(), direction = V3() });
+            v.shadows = Section(9, () => new ShadowKey { frame = ReadUInt32(), mode = ReadByte(), distance = ReadSingle() });
+            v.visibility = Section(9, () => new VisibilityKey
+            {
+                frame = ReadUInt32(),
+                visible = ReadByte(),
+                ikOffset = (int)BaseStream.Position + 4,
+                ik = Rows(21, () => new Switch { bone = Fixed(20), enabled = ReadByte() })
             });
-            if (invalidNames>0) warnings.Add($"{invalidNames} invalid encoded or leading-NUL fields. See source file.");
-            if (v.sections == 0) warnings.Add("No VMD frame sections.");
+            if (invalidNames > 0)
+                warnings.Add($"{invalidNames} invalid encoded or leading-NUL fields. See source file.");
+            if (v.sections == 0)
+                warnings.Add("No VMD frame sections.");
         }
     }
 }

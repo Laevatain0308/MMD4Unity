@@ -11,13 +11,18 @@ namespace MMD.Runtime.Assets
         public int vertexCount, indexCount, displayCount, textureCount;
         public byte[] deform;
         public Sdef[] sdef;
-        [Serializable] public struct Sdef
+        [Serializable]
+        public struct Sdef
         {
             public int vertex, a, b;
             public float weight;
             public Vector3 c, r0, r1;
         }
-        [Serializable] public struct Delta { public int index; public Vector3 translation; }
+        [Serializable]
+        public struct Delta
+        {
+            public int index; public Vector3 translation;
+        }
         public byte extraUVCount;
         [NonSerialized] public byte encoding, vertexSize, textureSize, materialSize, boneSize, morphSize, rigidSize;
         [System.NonSerialized] public byte[] extraGlobals;
@@ -40,8 +45,13 @@ namespace MMD.Runtime.Assets
         public bool hasSoftBodySection;
         public Soft[] softBodies;
 
-        [Serializable] public struct Names { public string local, english; }
-        [Serializable] public struct Vertex
+        [Serializable]
+        public struct Names
+        {
+            public string local, english;
+        }
+        [Serializable]
+        public struct Vertex
         {
             public Vector3 position, normal;
             public Vector2 uv;
@@ -51,7 +61,8 @@ namespace MMD.Runtime.Assets
             public Vector3 c, r0, r1;
             public float edgeScale;
         }
-        [Serializable] public struct Surface
+        [Serializable]
+        public struct Surface
         {
             public Names names;
             public Vector4 diffuse, edge;
@@ -61,7 +72,8 @@ namespace MMD.Runtime.Assets
             public int texture, sphere, toon, indexCount;
             [System.NonSerialized] public string memo;
         }
-        [Serializable] public struct Bone
+        [Serializable]
+        public struct Bone
         {
             public Names names;
             public Vector3 position, tailOffset, fixedAxis, axisX, axisZ;
@@ -70,13 +82,15 @@ namespace MMD.Runtime.Assets
             public float inheritWeight, angleLimit;
             public Link[] links;
         }
-        [Serializable] public struct Link
+        [Serializable]
+        public struct Link
         {
             public int bone;
             public byte limited;
             public Vector3 lower, upper;
         }
-        [Serializable] public struct Morph
+        [Serializable]
+        public struct Morph
         {
             public Names names;
             public byte panel, type;
@@ -84,7 +98,8 @@ namespace MMD.Runtime.Assets
             public Delta[] deltas;
         }
         // Discriminated by Morph.type. Index addresses the original PMX table.
-        [Serializable] public struct Offset
+        [Serializable]
+        public struct Offset
         {
             public int index;
             public float weight, power, edgeSize;
@@ -92,14 +107,20 @@ namespace MMD.Runtime.Assets
             public Vector4 rotation, uv, diffuse, edge, textureTint, sphereTint, toonTint;
             public byte operation, local;
         }
-        [Serializable] public struct Display
+        [Serializable]
+        public struct Display
         {
             public Names names;
             public byte special;
             public Element[] elements;
         }
-        [Serializable] public struct Element { public byte kind; public int index; }
-        [Serializable] public struct Rigid
+        [Serializable]
+        public struct Element
+        {
+            public byte kind; public int index;
+        }
+        [Serializable]
+        public struct Rigid
         {
             public Names names;
             public int bone;
@@ -108,7 +129,8 @@ namespace MMD.Runtime.Assets
             public Vector3 size, position, rotation;
             public float mass, linearDamping, angularDamping, restitution, friction;
         }
-        [Serializable] public struct Joint
+        [Serializable]
+        public struct Joint
         {
             public Names names;
             public byte type;
@@ -116,7 +138,8 @@ namespace MMD.Runtime.Assets
             public Vector3 position, rotation, linearLower, linearUpper, angularLower, angularUpper,
                 linearSpring, angularSpring;
         }
-        [Serializable] public struct Soft
+        [Serializable]
+        public struct Soft
         {
             public Names names;
             public byte shape, group, flags;
@@ -130,6 +153,10 @@ namespace MMD.Runtime.Assets
             public Anchor[] anchors;
             public int[] pins;
         }
-        [Serializable] public struct Anchor { public int rigid, vertex; public byte nearMode; }
+        [Serializable]
+        public struct Anchor
+        {
+            public int rigid, vertex; public byte nearMode;
+        }
     }
 }

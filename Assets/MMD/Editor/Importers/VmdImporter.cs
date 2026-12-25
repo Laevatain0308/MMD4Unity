@@ -13,11 +13,12 @@ namespace MMD.Editor.Importers
     {
         [UnityEngine.Tooltip("Use 20 bytes for IK comparison. Track keys use significant bytes from the full field.")]
         public bool fullIkNames;
-        public VmdEncoding encoding=VmdEncoding.CP932;
+        public VmdEncoding encoding = VmdEncoding.CP932;
         public override void OnImportAsset(AssetImportContext ctx)
         {
             var data = MmdReader.Parse<VmdAsset>(File.ReadAllBytes(ctx.assetPath), encoding, fullIkNames);
-            foreach (string warning in data.warnings) ctx.LogImportWarning(warning);
+            foreach (string warning in data.warnings)
+                ctx.LogImportWarning(warning);
             ctx.AddObjectToAsset("motion", data);
             ctx.SetMainObject(data);
         }
