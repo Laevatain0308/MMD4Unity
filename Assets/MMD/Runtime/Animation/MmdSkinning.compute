@@ -1,0 +1,138 @@
+#pragma kernel Skin
+#pragma kernel MorphUV
+
+// Only float4/uint4 fields in structured inputs: identical layout on Metal and DX.
+struct Vertex { float4 p, n; uint4 ids; float4 weights; };
+struct Bone { float4 x,y,z, q,dual; };
+struct Special { float4 center,r0,r1; };
+struct Delta { float4 value; uint4 info; };
+StructuredBuffer<Vertex> Rest;
+StructuredBuffer<Bone> Bones;
+StructuredBuffer<Special> Specials;
+StructuredBuffer<Delta> Deltas;
+StructuredBuffer<float> Weights;
+StructuredBuffer<float> RestUV;
+RWByteAddressBuffer Positions, UVs, Velocity;
+uint Count, Channels, Quality, History, HasMorph;
+
+float3 rotateQ(float4 q,float3 v) { return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
+float4 mulQ(float4 a,float4 b)
+{
+    return float4(a.w*b.xyz+b.w*a.xyz+cross(a.xyz,b.xyz),a.w*b.w-dot(a.xyz,b.xyz));
+}
+float4 blendQ(float4 a,float4 b,float t)
+{
+    float d=dot(a,b);
+    if(d<0) b=-b;
+    d=abs(d);
+    float4 result=lerp(a,b,t);
+    if(d<.9995)
+    {
+        float theta=acos(d);
+        result=a*sin((1-t)*theta)+b*sin(t*theta);
+    }
+    return normalize(result);
+}
+float3 transformPoint(Bone b,float3 p)
+{
+    float4 h=float4(p,1);
+    return float3(dot(b.x,h),dot(b.y,h),dot(b.z,h));
+}
+float3 direction(Bone b,float3 p)
+{
+    return float3(dot(b.x.xyz,p),dot(b.y.xyz,p),dot(b.z.xyz,p));
+}
+// Preserve the rigid SDEF / DQ formula. Add the affine residual for scaled bones.
+float3 stretch(Bone b,float3 p) { return direction(b,p)-rotateQ(b.q,p); }
+
+[numthreads(128,1,1)]
+void Skin(uint id:SV_DispatchThreadID)
+{
+    if(id>=Count) return;
+    Vertex v=Rest[id];
+    float3 p=v.p.xyz,n=v.n.xyz;
+    if(HasMorph)
+    {
+        for(uint j=asuint(v.p.w);j<asuint(v.n.w);j++)
+        {
+            Delta d=Deltas[j];
+            if(d.info.y==0) p+=d.value.xyz*Weights[d.info.x];
+        }
+    }
+    uint mode=v.ids.x>>28;
+    v.ids.x&=0x0fffffff;
+    float3 pos=0,normal=0;
+    if(mode==3)
+    {
+        Special s=Specials[v.ids.z];
+        Bone a=Bones[v.ids.x],b=Bones[v.ids.y];
+        float w=v.weights.x;
+        float3 mean=lerp(s.r1.xyz,s.r0.xyz,w);
+        float4 q=blendQ(b.q,a.q,w);
+        float3 t=p-s.center.xyz;
+        pos=rotateQ(q,t)+lerp(stretch(b,t),stretch(a,t),w)
+            +w*transformPoint(a,s.center.xyz+.5*(s.r0.xyz-mean))
+            +(1-w)*transformPoint(b,s.center.xyz+.5*(s.r1.xyz-mean));
+        normal=rotateQ(q,n)+lerp(stretch(b,n),stretch(a,n),w);
+    }
+    else if(mode==4)
+    {
+        float4 real=0,dual=0;
+        float4 first=Bones[v.ids.x].q;
+        [unroll] for(int k=0;k<4;k++)
+        {
+            Bone b=Bones[v.ids[k]];
+            float w=v.weights[k];
+            pos+=stretch(b,p)*w;
+            normal+=stretch(b,n)*w;
+            if(dot(first,b.q)<0) w=-w;
+            real+=b.q*w;
+            dual+=b.dual*w;
+        }
+        float inv=rsqrt(max(dot(real,real),1e-16));
+        real*=inv;
+        pos+=rotateQ(real,p)+2*mulQ(dual*inv,float4(-real.xyz,real.w)).xyz;
+        normal+=rotateQ(real,n);
+    }
+    else
+    {
+        uint limit=min(Quality,1u<<mode);
+        float total=0;
+        for(uint k=0;k<limit;k++)
+        {
+            float w=v.weights[k];
+            Bone b=Bones[v.ids[k]];
+            pos+=transformPoint(b,p)*w;
+            normal+=direction(b,n)*w;
+            total+=w;
+        }
+        pos/=max(total,1e-8);
+    }
+    uint address=id*24;
+    float3 velocity=0;
+    if(History!=0) velocity=pos-asfloat(Positions.Load3(address));
+    Velocity.Store3(id*12,asuint(velocity));
+    Positions.Store3(address,asuint(pos));
+    Positions.Store3(address+12,asuint(normal*rsqrt(max(dot(normal,normal),1e-16))));
+}
+
+[numthreads(128,1,1)]
+void MorphUV(uint id:SV_DispatchThreadID)
+{
+    if(id>=Count) return;
+    Vertex v=Rest[id];
+    uint baseIndex=id*(2+Channels*4);
+    for(uint c=0;c<=Channels;c++)
+    {
+        uint offset=baseIndex+(c==0?0:2+(c-1)*4);
+        float4 uv=float4(RestUV[offset],RestUV[offset+1],0,0);
+        if(c!=0) uv.zw=float2(RestUV[offset+2],RestUV[offset+3]);
+        for(uint j=asuint(v.p.w);j<asuint(v.n.w);j++)
+        {
+            Delta d=Deltas[j];
+            if(d.info.y==c+1) uv+=d.value*Weights[d.info.x];
+        }
+        UVs.Store2(offset*4,asuint(uv.xy));
+        if(c!=0) UVs.Store2(offset*4+8,asuint(uv.zw));
+    }
+}
