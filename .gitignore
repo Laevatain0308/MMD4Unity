@@ -116,3 +116,18 @@ InitTestScene*.unity*
 # Local MMD fixtures and texture dependencies
 /Assets/MMDLocal/
 /Assets/MMDLocal.meta
+
+# Local OS, IDE and tooling state
+.DS_Store
+.idea/
+.winc/
+
+# Test environment (kept locally, not tracked)
+/AgentScripts/
+/Documentation/
+/Assets/URP/
+/Assets/URP.meta
+/Assets/Scenes/
+/Assets/Scenes.meta
+/Assets/InputSystem_Actions.inputactions
+/Assets/InputSystem_Actions.inputactions.meta
