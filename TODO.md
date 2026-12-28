@@ -1,0 +1,13 @@
+- [ ] Realtime Physics Simulation - Seperate with Animation (check calculation order
+- [ ] More efficient Cache logic of Physics Simulation after Timeline jumped
+- [ ] Camera Motion VMD Importer & Runtime Logic
+- [ ] Multi-layer Mixed VMD Playback - eg. Base + IK + Emotion
+  - new Structure - `VmdAssetMixer` (maybe)
+    - Include `VmdAsset`s
+    -  Keyframes overwritten by later 
+    - Equal to `VmdAsset` in `MmdClip` (through interface?
+  - How to cost less? Bake a new `VmdAsset`?
+- [ ] Gizmos (rigidbodies, rigs...
+- [ ] Update Inspector GUI
+- [ ] VMD Edition Window / Unity Animation Extension
+- [ ] More Physics Simulation Backend

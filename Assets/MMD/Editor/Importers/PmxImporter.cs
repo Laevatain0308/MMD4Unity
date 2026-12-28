@@ -618,7 +618,13 @@ namespace MMD.Editor.Importers
                 if (mat.HasProperty(MmdShaderProperties.CutoffId))
                     mat.SetFloat(MmdShaderProperties.CutoffId, 0.5f);
 
-                int queueOffset = mode == MmdSurfaceMode.Transparent ? transparentOrder++ : 0;
+                int queueOffset = mode switch
+                {
+                    MmdSurfaceMode.Transparent => transparentOrder++,       // 半透材质按 PMX 材质槽顺序绘制，防止错误排序混合
+                    MmdSurfaceMode.Opaque => doubleSided ? 1 : 0,           // 不透明材质双面排在单面后绘制，避免破坏 SRP Batch
+                    MmdSurfaceMode.Cutout => 0,
+                    _ => 0
+                };
                 MmdShaderProperties.ApplySurfaceMode(mat, mode, transparentZWrite, queueOffset, updateRenderQueue: true);
 
                 if (mat.HasProperty(MmdShaderProperties.AddPrecomputedVelocityId))

@@ -203,7 +203,7 @@ namespace MMD.Runtime.Rendering
         /// Applies surface blend/zwrite/renderQueue/keywords to a material according to the chosen mode.
         /// Only touches properties supported by the material's shader.
         /// </summary>
-        public static void ApplySurfaceMode(Material mat, MmdSurfaceMode mode, bool transparentZWrite, int transparentQueueOffset = 0, bool updateRenderQueue = true)
+        public static void ApplySurfaceMode(Material mat, MmdSurfaceMode mode, bool transparentZWrite, int queueOffset = 0, bool updateRenderQueue = true)
         {
             if (!mat)
                 return;
@@ -221,7 +221,7 @@ namespace MMD.Runtime.Rendering
                     alphaClip = true;
                     mat.SetOverrideTag("RenderType", "TransparentCutout");
                     if (updateRenderQueue)
-                        mat.renderQueue = (int)RenderQueue.AlphaTest;
+                        mat.renderQueue = (int)RenderQueue.AlphaTest + queueOffset;
                     break;
                 case MmdSurfaceMode.Transparent:
                     SetBlend(mat, BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, BlendMode.One, BlendMode.OneMinusSrcAlpha);
@@ -229,7 +229,7 @@ namespace MMD.Runtime.Rendering
                     alphaClip = false;
                     mat.SetOverrideTag("RenderType", "Transparent");
                     if (updateRenderQueue)
-                        mat.renderQueue = (int)RenderQueue.Transparent + transparentQueueOffset;
+                        mat.renderQueue = (int)RenderQueue.Transparent + queueOffset;
                     break;
                 default:
                     SetBlend(mat, BlendMode.One, BlendMode.Zero, BlendMode.One, BlendMode.Zero);
@@ -237,7 +237,7 @@ namespace MMD.Runtime.Rendering
                     alphaClip = false;
                     mat.SetOverrideTag("RenderType", "Opaque");
                     if (updateRenderQueue)
-                        mat.renderQueue = (int)RenderQueue.Geometry;
+                        mat.renderQueue = (int)RenderQueue.Geometry + queueOffset;
                     break;
             }
 
