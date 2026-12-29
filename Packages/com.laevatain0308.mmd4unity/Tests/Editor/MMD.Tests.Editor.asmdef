@@ -1,0 +1,16 @@
+{
+  "name": "MMD.Tests.Editor",
+  "rootNamespace": "MMD.Tests",
+  "references": [
+    "MMD.Runtime",
+    "MMD.Editor",
+    "Unity.Timeline"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ],
+  "autoReferenced": false
+}

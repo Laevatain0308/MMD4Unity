@@ -1,0 +1,9 @@
+{
+  "name": "MMD.Runtime",
+  "rootNamespace": "MMD.Runtime",
+  "references": [
+    "Unity.Timeline",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime"
+  ]
+}

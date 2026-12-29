@@ -122,7 +122,7 @@ InitTestScene*.unity*
 .idea/
 .winc/
 
-# Test environment (kept locally, not tracked)
+# Local development fixtures. Distributable tests live under Packages/*/Tests.
 /AgentScripts/
 /Documentation/
 /Assets/URP/
@@ -131,3 +131,10 @@ InitTestScene*.unity*
 /Assets/Scenes.meta
 /Assets/InputSystem_Actions.inputactions
 /Assets/InputSystem_Actions.inputactions.meta
+
+# Local native builds. Keep the bundled binaries, upstream reference and patches.
+**/Native~/build*/
+**/Native~/CMakeUserPresets.json
+**/Native~/.cache/
+**/Native~/__pycache__/
+*.dSYM/

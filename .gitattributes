@@ -169,3 +169,10 @@ Packages/packages-lock.json linguist-generated
 
 # Exceptions for .asset files such as lightning pre-baking
 LightingData.asset     binary
+
+# UPM Git installs must not require Git LFS, including native binaries and toon textures.
+Packages/com.laevatain0308.mmd4unity/** -lfs -filter
+Packages/com.laevatain0308.mmd4unity/**/*.bundle/** -text
+Packages/com.laevatain0308.mmd4unity/**/*.png binary
+Packages/com.laevatain0308.mmd4unity/**/*.dll binary
+Packages/com.laevatain0308.mmd4unity/**/*.bundle/Contents/MacOS/* binary

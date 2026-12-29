@@ -1,0 +1,22 @@
+{
+  "name": "com.laevatain0308.mmd4unity",
+  "displayName": "MMD4Unity",
+  "version": "0.1.0",
+  "unity": "6000.6",
+  "description": "PMX and VMD importers, Timeline animation, URP rendering and Bullet physics for MMD.",
+  "license": "MIT",
+  "author": {
+    "name": "Laevatain0308"
+  },
+  "dependencies": {
+    "com.unity.timeline": "6.6.0",
+    "com.unity.render-pipelines.universal": "17.6.0"
+  },
+  "keywords": [
+    "mmd",
+    "pmx",
+    "vmd",
+    "timeline",
+    "bullet"
+  ]
+}
